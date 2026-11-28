@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
 import { inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
+import * as historyMapper from '../db/execution-history.mapper';
+import type { ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
 import { users } from '../db/schema';
+import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
 import { executionGraph, json, startTestServer } from './workflow-run.fixtures';
 
@@ -15,15 +21,16 @@ function refreshCookie(response: Response) {
   return cookie;
 }
 
-test('uses PostgreSQL for saved graphs and ownership alongside existing workflow CRUD and auth', {
-  timeout: 25_000,
+test('persists owner-scoped execution history in PostgreSQL alongside workflow CRUD and auth', {
+  timeout: 40_000,
 }, async t => {
   const server = await startTestServer(app);
+  let serverClosed = false;
   const testId = randomUUID();
   const emails = [`run-owner-${testId}@example.test`, `run-other-${testId}@example.test`] as const;
   t.after(async () => {
     try {
-      await server.close();
+      if (!serverClosed) await server.close();
       await db.delete(users).where(inArray(users.email, [...emails]));
     } finally {
       await db.$client.end();
@@ -51,6 +58,27 @@ test('uses PostgreSQL for saved graphs and ownership alongside existing workflow
   const owner = await createUser(emails[0]);
   const other = await createUser(emails[1]);
   const auth = { Authorization: `Bearer ${owner.token}` };
+  const otherAuth = { Authorization: `Bearer ${other.token}` };
+  async function history(query = '', headers = auth): Promise<ExecutionHistoryListResponse> {
+    const response = await api(`/executions${query}`, { headers });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return await response.json() as ExecutionHistoryListResponse;
+  }
+  async function details(id: string): Promise<ExecutionDetailsResponse> {
+    const response = await api(`/executions/${id}`, { headers: auth });
+    assert.equal(response.status, 200);
+    return await response.json() as ExecutionDetailsResponse;
+  }
+
+  assert.equal((await api('/executions')).status, 401);
+  assert.equal((await api(`/executions/${randomUUID()}`, { headers: { Authorization: 'Bearer invalid' } })).status, 401);
+  for (const suffix of ['/bad-uuid', '?workflowId=bad-uuid', '?status=pending', '?page=0', '?page=10001',
+    '?limit=101', '?page=1&page=2', '?limit=1.5', '?userId=ignored']) {
+    assert.equal((await api(`/executions${suffix}`, { headers: auth })).status, 400, suffix);
+  }
+  assert.deepEqual(await history(), { items: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } });
+
   const me = await api('/auth/me', { headers: auth });
   assert.equal(me.status, 200);
   assert.equal((await me.json() as { id: string }).id, owner.id);
@@ -60,12 +88,14 @@ test('uses PostgreSQL for saved graphs and ownership alongside existing workflow
   const workflow = await created.json() as { id: string; status: string };
   assert.equal(workflow.status, 'draft');
   const path = `/workflows/${workflow.id}`;
-  const input = { text: 'hello nexora', labels: ['postgresql'] };
+  const input = { text: 'hello nexora', labels: ['postgresql'], credential: 'test-only-sensitive-value' };
 
   const empty = await api(`${path}/run`, { method: 'POST', ...json({ input }, owner.token) });
   assert.equal(empty.status, 422);
   const invalid = await empty.json() as WorkflowRunReport;
   assert.ok(invalid.status === 'failed' && invalid.error.code === 'INVALID_GRAPH');
+  assert.equal(invalid.executionId, undefined);
+  assert.equal((await history()).pagination.total, 0);
 
   const graph = executionGraph();
   const updated = await api(path, { method: 'PATCH', ...json(graph, owner.token) });
@@ -83,6 +113,33 @@ test('uses PostgreSQL for saved graphs and ownership alongside existing workflow
   assert.equal(report.status, 'success');
   assert.deepEqual(report.output, { ...input, text: 'HELLO NEXORA' });
   assert.deepEqual(report.nodes.map(node => node.nodeId), ['start', 'uppercase', 'wait']);
+  assert.ok(report.executionId);
+  const firstExecutionId = report.executionId;
+  const first = await details(firstExecutionId);
+  const redacted = { redacted: true, type: 'object' };
+  assert.equal(first.id, firstExecutionId);
+  assert.equal(first.workflowId, workflow.id);
+  assert.equal(first.workflowNameSnapshot, report.workflowName);
+  assert.equal(first.status, 'success');
+  assert.deepEqual(first.input, redacted);
+  assert.deepEqual(first.output, redacted);
+  assert.equal(first.errorCode, null);
+  assert.equal(first.errorMessage, null);
+  assert.equal(first.startedAt, report.startedAt);
+  assert.equal(first.finishedAt, report.finishedAt);
+  assert.equal(first.durationMs, report.durationMs);
+  assert.deepEqual(first.steps.map(step => [step.stepOrder, step.nodeId, step.status]), [
+    [0, 'start', 'success'], [1, 'uppercase', 'success'], [2, 'wait', 'success'],
+  ]);
+  for (const [index, step] of first.steps.entries()) {
+    assert.deepEqual(step.input, redacted);
+    assert.deepEqual(step.output, redacted);
+    assert.equal(step.startedAt, report.nodes[index]?.startedAt);
+    assert.equal(step.finishedAt, report.nodes[index]?.finishedAt);
+    assert.equal(step.durationMs, report.nodes[index]?.durationMs);
+  }
+  assert.doesNotMatch(JSON.stringify(first), /test-only-sensitive-value|hello nexora|HELLO NEXORA|userId|executionId/);
+  assert.equal((await history()).pagination.total, 1);
   const get = await api(path, { headers: auth });
   assert.equal(get.status, 200);
   assert.deepEqual(await get.json(), saved);
@@ -93,8 +150,102 @@ test('uses PostgreSQL for saved graphs and ownership alongside existing workflow
   assert.equal(absent.status, 404);
   assert.deepEqual(await forbidden.json(), await absent.json());
 
-  assert.equal((await api(path, { method: 'DELETE', headers: auth })).status, 204);
+  const otherHistory = await api(`/executions/${firstExecutionId}`, { headers: otherAuth });
+  const missingHistory = await api(`/executions/${randomUUID()}`, { headers: auth });
+  assert.equal(otherHistory.status, 404);
+  assert.equal(missingHistory.status, 404);
+  assert.deepEqual(await otherHistory.json(), await missingHistory.json());
+  assert.equal((await history('', otherAuth)).pagination.total, 0);
+  assert.equal((await history(`?workflowId=${workflow.id}`, otherAuth)).pagination.total, 0);
+
+  assert.equal((await api(path, { method: 'PATCH', ...json({ name: 'Renamed workflow' }, owner.token) })).status, 200);
+  const secondRun = await api(`${path}/run`, { method: 'POST', ...json({ input }, owner.token) });
+  assert.equal(secondRun.status, 200);
+  const second = await secondRun.json() as WorkflowRunReport;
+  assert.ok(second.executionId && second.executionId !== firstExecutionId);
+  assert.equal((await details(second.executionId)).workflowNameSnapshot, 'Renamed workflow');
+  assert.equal((await details(firstExecutionId)).workflowNameSnapshot, report.workflowName);
+
+  const failedRun = await api(`${path}/run`, { method: 'POST', ...json({ input: { text: 42 } }, owner.token) });
+  assert.equal(failedRun.status, 400);
+  const failed = await failedRun.json() as WorkflowRunReport;
+  assert.ok(failed.executionId);
+  const failedHistory = await details(failed.executionId);
+  assert.equal(failedHistory.status, 'failed');
+  assert.equal(failedHistory.errorCode, 'INVALID_TRANSFORM_INPUT');
+  assert.equal(failedHistory.errorMessage, 'Transform input must be an object with a string text field.');
+  assert.equal(failedHistory.output, null);
+  assert.deepEqual(failedHistory.steps.map(step => [step.status, step.errorCode]), [
+    ['success', null], ['failed', 'INVALID_TRANSFORM_INPUT'],
+  ]);
+
+  const pageOne = await history(`?workflowId=${workflow.id}&status=success&page=1&limit=1`);
+  const pageTwo = await history(`?workflowId=${workflow.id}&status=success&page=2&limit=1`);
+  assert.deepEqual(pageOne.pagination, { page: 1, limit: 1, total: 2, totalPages: 2 });
+  assert.deepEqual(pageTwo.pagination, { page: 2, limit: 1, total: 2, totalPages: 2 });
+  assert.deepEqual(pageOne.items.map(item => item.id), [second.executionId]);
+  assert.deepEqual(pageTwo.items.map(item => item.id), [firstExecutionId]);
+  assert.deepEqual((await history('?status=failed')).items.map(item => item.id), [failed.executionId]);
+  assert.deepEqual((await history(`?workflowId=${randomUUID()}`)).items, []);
+
+  const prepare = historyMapper.prepareExecutionHistory;
+  const prepareInvalidStep = t.mock.method(historyMapper, 'prepareExecutionHistory', (...args: Parameters<typeof prepare>) => {
+    const prepared = prepare(...args);
+    // Force the real PostgreSQL unique constraint to fail after the parent insert.
+    return { ...prepared, steps: prepared.steps.map(step => ({ ...step, stepOrder: 0 })) };
+  });
+  const log = t.mock.method(console, 'error', () => {});
+  try {
+    const rejected = await api(`${path}/run`, { method: 'POST', ...json({ input }, owner.token) });
+    assert.equal(rejected.status, 500);
+    assert.deepEqual(await rejected.json(), { error: 'Unable to save execution history' });
+  } finally {
+    prepareInvalidStep.mock.restore();
+    log.mock.restore();
+  }
+  assert.equal((await history()).pagination.total, 3);
+
+  assert.equal((await api(path, { method: 'PATCH', ...json(executionGraph(60_000), owner.token) })).status, 200);
+  const timedOut = await api(`${path}/run`, { method: 'POST', ...json({ input }, owner.token) });
+  assert.equal(timedOut.status, 504);
+  const timeoutReport = await timedOut.json() as WorkflowRunReport;
+  assert.ok(timeoutReport.executionId && timeoutReport.status === 'cancelled' && timeoutReport.error.code === 'TIMEOUT');
+  const timeoutHistory = await details(timeoutReport.executionId);
+  assert.equal(timeoutHistory.status, 'cancelled');
+  assert.equal(timeoutHistory.errorCode, 'TIMEOUT');
+  assert.deepEqual(timeoutHistory.steps.map(step => step.status), ['success', 'success', 'cancelled']);
+
+  const delay = delayExecutor.executeDelay;
+  const delayEvents = new EventEmitter();
+  const delayStarted = once(delayEvents, 'started', { signal: AbortSignal.timeout(5_000) });
+  const observeDelay = t.mock.method(delayExecutor, 'executeDelay', (...args: Parameters<typeof delay>) => {
+    delayEvents.emit('started');
+    return delay(...args);
+  });
+  const client = new AbortController();
+  try {
+    const pending = api(`${path}/run`, { method: 'POST', ...json({ input }, owner.token), signal: client.signal });
+    const disconnected = assert.rejects(pending, { name: 'AbortError' });
+    await delayStarted;
+    assert.equal((await api(path, { method: 'DELETE', headers: auth })).status, 204);
+    client.abort();
+    await disconnected;
+  } finally {
+    client.abort();
+    observeDelay.mock.restore();
+  }
   assert.equal((await api(path, { headers: auth })).status, 404);
+  assert.deepEqual(await details(firstExecutionId), { ...first, workflowId: null });
+  assert.equal((await history(`?workflowId=${workflow.id}`)).pagination.total, 0);
+  let cancelled = (await history('?status=cancelled')).items.find(item => item.errorCode === 'ABORTED');
+  for (let attempt = 0; !cancelled && attempt < 50; attempt++) {
+    await pause(50);
+    cancelled = (await history('?status=cancelled')).items.find(item => item.errorCode === 'ABORTED');
+  }
+  assert.ok(cancelled);
+  assert.equal(cancelled.workflowId, null);
+  assert.equal(cancelled.workflowNameSnapshot, 'Renamed workflow');
+  assert.deepEqual((await details(cancelled.id)).steps.map(step => step.status), ['success', 'success', 'cancelled']);
 
   const refresh = await api('/auth/refresh', { method: 'POST', headers: { Cookie: owner.cookie } });
   assert.equal(refresh.status, 200);
@@ -102,6 +253,27 @@ test('uses PostgreSQL for saved graphs and ownership alongside existing workflow
   const { accessToken: refreshedToken } = await refresh.json() as { accessToken: string };
   assert.ok(refreshedToken);
   assert.equal((await api('/auth/me', { headers: { Authorization: `Bearer ${refreshedToken}` } })).status, 200);
+
+  assert.equal((await history()).pagination.total, 5);
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);
+
+  await server.close();
+  serverClosed = true;
+  const restarted = spawn(process.execPath, ['-e', `
+    const app = require(process.argv[1]).default;
+    const server = app.listen(0, '127.0.0.1', () => process.send(server.address().port));
+  `, require.resolve('../app')], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+  try {
+    const [port] = await once(restarted, 'message', { signal: AbortSignal.timeout(5_000) }) as [number];
+    const persisted = await fetch(`http://127.0.0.1:${port}/api/executions/${firstExecutionId}`, { headers: auth });
+    assert.equal(persisted.status, 200);
+    assert.deepEqual(await persisted.json(), { ...first, workflowId: null });
+  } finally {
+    if (restarted.exitCode === null && restarted.signalCode === null && restarted.pid) {
+      const stopped = once(restarted, 'exit');
+      restarted.kill();
+      await stopped;
+    }
+  }
 });

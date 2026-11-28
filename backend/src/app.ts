@@ -4,12 +4,14 @@ import express from 'express';
 import { db } from './config/db';
 import { frontendOrigin } from './config/env';
 import { authRouter } from './routes/auth.routes';
+import { executionHistoryRouter } from './routes/execution-history.routes';
 import { workflowRouter } from './routes/workflow.routes';
 
 const app = express();
 
 app.use(cors({ origin: frontendOrigin || false, credentials: true }));
 app.use('/api/workflows', workflowRouter);
+app.use('/api/executions', executionHistoryRouter);
 app.use(express.json());
 
 app.get('/api/health', (_req, res) => {

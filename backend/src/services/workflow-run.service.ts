@@ -1,11 +1,18 @@
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import { executeWorkflow } from '../engine/execution-engine';
 import type { ExecutionResult } from '../engine/execution.types';
+import { saveExecution } from './execution-history.service';
 import { getWorkflow } from './workflow.service';
 
 const executionTimeoutMs = 5_000;
 
-export type WorkflowRunReport = ExecutionResult & { workflowId: string; workflowName: string };
+export type WorkflowRunReport = ExecutionResult & { workflowId: string; workflowName: string; executionId?: string };
+
+export class ExecutionPersistenceError extends Error {
+  constructor(readonly report: WorkflowRunReport, cause: unknown) {
+    super('Unable to save execution history', { cause });
+  }
+}
 
 export async function runWorkflow(
   userId: string,
@@ -20,5 +27,15 @@ export async function runWorkflow(
     timeoutMs: executionTimeoutMs,
     signal,
   });
-  return { workflowId: workflow.id, workflowName: workflow.name, ...result };
+  const report = { workflowId: workflow.id, workflowName: workflow.name, ...result };
+  if (result.status === 'failed' && (
+    result.error.code === 'INVALID_GRAPH' || result.error.code === 'INVALID_INPUT' || result.error.code === 'INVALID_TIMEOUT'
+  )) return report;
+
+  try {
+    const executionId = await saveExecution(workflow.userId, input, report);
+    return { ...report, executionId };
+  } catch (cause) {
+    throw new ExecutionPersistenceError(report, cause);
+  }
 }

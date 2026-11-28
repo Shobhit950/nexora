@@ -12,10 +12,12 @@ process.env.REFRESH_TOKEN_DAYS = '7';
 const { default: app } = require('../app') as typeof import('../app');
 const { signAccessToken } = require('../services/access-token.service') as typeof import('../services/access-token.service');
 const workflowService = require('../services/workflow.service') as typeof import('../services/workflow.service');
+const historyService = require('../services/execution-history.service') as typeof import('../services/execution-history.service');
 
 const ownerId = randomUUID();
 const otherId = randomUUID();
 const id = randomUUID();
+const executionId = randomUUID();
 const ownerToken = signAccessToken(ownerId);
 const now = new Date();
 const draft = {
@@ -27,9 +29,11 @@ let server: Awaited<ReturnType<typeof startTestServer>>;
 before(async () => { server = await startTestServer(app); });
 after(async () => { await server?.close(); });
 
-function replaceLookup(t: TestContext, workflow = draft) {
-  return t.mock.method(workflowService, 'getWorkflow', async (userId: string, workflowId: string) =>
+function mockWorkflowRun(t: TestContext, workflow = draft) {
+  const lookup = t.mock.method(workflowService, 'getWorkflow', async (userId: string, workflowId: string) =>
     userId === workflow.userId && workflowId === workflow.id ? workflow : undefined);
+  const save = t.mock.method(historyService, 'saveExecution', async () => executionId);
+  return { lookup, save };
 }
 
 function run(workflowId: string, init: RequestInit) {
@@ -37,7 +41,7 @@ function run(workflowId: string, init: RequestInit) {
 }
 
 test('runs a saved draft in edge order and returns the transform and delay results', async t => {
-  const lookup = replaceLookup(t);
+  const { lookup, save } = mockWorkflowRun(t);
   const input = { text: 'hello nexora', metadata: { tags: ['demo', null], trial: true } };
   const response = await run(id, json({ input }, ownerToken));
   assert.equal(response.status, 200);
@@ -47,6 +51,7 @@ test('runs a saved draft in edge order and returns the transform and delay resul
   const report = await response.json() as WorkflowRunReport;
   const expected = { ...input, text: 'HELLO NEXORA' };
   assert.equal(report.workflowId, id);
+  assert.equal(report.executionId, executionId);
   assert.equal(report.workflowName, draft.name);
   assert.equal(report.status, 'success');
   assert.deepEqual(report.output, expected);
@@ -67,20 +72,23 @@ test('runs a saved draft in edge order and returns the transform and delay resul
     assert.ok(Date.parse(timing.finishedAt) >= Date.parse(timing.startedAt));
     assert.ok(Number.isFinite(timing.durationMs) && timing.durationMs >= 0);
   }
+  const { executionId: _executionId, ...engineReport } = report;
+  assert.deepEqual(save.mock.calls.map(call => call.arguments), [[ownerId, input, engineReport]]);
 });
 
 test('rejects missing or invalid Bearer tokens before parsing the body or loading a workflow', async t => {
-  const lookup = replaceLookup(t);
+  const { lookup, save } = mockWorkflowRun(t);
   for (const token of [undefined, 'invalid-token']) {
     const response = await run(id, { ...json({}, token), body: '{' });
     assert.equal(response.status, 401);
     assert.deepEqual(await response.json(), { error: 'Unauthorized' });
   }
   assert.equal(lookup.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
 });
 
 test('rejects an invalid workflow UUID before the database lookup', async t => {
-  const lookup = replaceLookup(t);
+  const { lookup } = mockWorkflowRun(t);
   const response = await run('invalid-uuid', json({ input: null }, ownerToken));
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: 'Invalid workflow request', fields: ['id'] });
@@ -88,7 +96,7 @@ test('rejects an invalid workflow UUID before the database lookup', async t => {
 });
 
 test('returns the same 404 for missing workflows and workflows owned by another user', async t => {
-  const lookup = replaceLookup(t);
+  const { lookup } = mockWorkflowRun(t);
   const missingId = randomUUID();
   for (const [workflowId, token] of [[missingId, ownerToken], [id, signAccessToken(otherId)]] as const) {
     const response = await run(workflowId, json({ input: null }, token));
@@ -99,7 +107,7 @@ test('returns the same 404 for missing workflows and workflows owned by another 
 });
 
 test('rejects malformed, oversized, deeply nested and unexpected run payloads before lookup', async t => {
-  const lookup = replaceLookup(t);
+  const { lookup } = mockWorkflowRun(t);
   const nested: unknown = Array.from({ length: 25 }).reduce<unknown>(value => [value], 'nested');
   const cases: [RequestInit, number][] = [
     [json({}, ownerToken), 400],
@@ -128,7 +136,7 @@ test('rejects malformed, oversized, deeply nested and unexpected run payloads be
 
 test('passes through safe JSON without a text field when the graph has no transform', async t => {
   const nodes = draft.nodes.filter(node => node.type === 'manualTrigger');
-  replaceLookup(t, { ...draft, nodes, edges: [] });
+  mockWorkflowRun(t, { ...draft, nodes, edges: [] });
   for (const input of [null, true, 2, 'hello', ['hello', 2], { labels: ['demo'] }]) {
     const response = await run(id, json({ input }, ownerToken));
     assert.equal(response.status, 200);
@@ -138,7 +146,7 @@ test('passes through safe JSON without a text field when the graph has no transf
 });
 
 test('returns engine validation issues for an invalid saved graph without running any nodes', async t => {
-  replaceLookup(t, { ...draft, edges: [] });
+  const { save } = mockWorkflowRun(t, { ...draft, edges: [] });
   const response = await run(id, json({ input: { text: 'hi' } }, ownerToken));
   assert.equal(response.status, 422);
   const report = await response.json() as WorkflowRunReport;
@@ -146,10 +154,12 @@ test('returns engine validation issues for an invalid saved graph without runnin
   assert.equal(report.error.issues[0]?.code, 'DISCONNECTED');
   assert.deepEqual(report.nodes, []);
   assert.equal(report.output, null);
+  assert.equal(report.executionId, undefined);
+  assert.equal(save.mock.callCount(), 0);
 });
 
 test('reports a real transform node failure for missing or non-string text', async t => {
-  replaceLookup(t);
+  mockWorkflowRun(t);
   for (const input of [{ text: 42 }, { metadata: true }, 'hello']) {
     const response = await run(id, json({ input }, ownerToken));
     assert.equal(response.status, 400);
@@ -166,7 +176,7 @@ test('reports a real transform node failure for missing or non-string text', asy
 });
 
 test('reports an unexpected node failure without exposing the executor exception', async t => {
-  replaceLookup(t);
+  mockWorkflowRun(t);
   const transform = require('../engine/executors/transform.executor') as typeof import('../engine/executors/transform.executor');
   t.mock.method(transform, 'executeTransform', () => { throw new Error('private executor details'); });
   const response = await run(id, json({ input: { text: 'hi' } }, ownerToken));
@@ -178,11 +188,12 @@ test('reports an unexpected node failure without exposing the executor exception
 });
 
 test('cancels an unfinished delay at the server deadline and returns a partial report', { timeout: 12_000 }, async t => {
-  replaceLookup(t, { ...draft, ...executionGraph(60_000) });
+  mockWorkflowRun(t, { ...draft, ...executionGraph(60_000) });
   const response = await run(id, json({ input: { text: 'hi' } }, ownerToken));
   assert.equal(response.status, 504);
   const report = await response.json() as WorkflowRunReport;
   assert.ok(report.status === 'cancelled' && report.error.code === 'TIMEOUT');
+  assert.equal(report.executionId, executionId);
   assert.equal(report.output, null);
   assert.deepEqual(report.nodes.map(node => [node.nodeId, node.status]), [
     ['start', 'success'], ['uppercase', 'success'], ['wait', 'cancelled'],
@@ -190,18 +201,20 @@ test('cancels an unfinished delay at the server deadline and returns a partial r
 });
 
 test('aborts the engine when the HTTP client disconnects', { timeout: 8_000 }, async t => {
-  replaceLookup(t, { ...draft, ...executionGraph(60_000) });
+  const { save } = mockWorkflowRun(t, { ...draft, ...executionGraph(60_000) });
   const engine = require('../engine/execution-engine') as typeof import('../engine/execution-engine');
   const execute = engine.executeWorkflow;
   const events = new EventEmitter();
   const started = once(events, 'started');
-  const finished = once(events, 'finished');
+  const saveStarted = once(events, 'save');
+  save.mock.mockImplementation(async (_owner, _input, report) => {
+    events.emit('save', report);
+    return executionId;
+  });
   t.mock.method(engine, 'executeWorkflow', async (...args: Parameters<typeof execute>) => {
     const result = execute(...args);
     events.emit('started');
-    const report = await result;
-    events.emit('finished', report);
-    return report;
+    return result;
   });
 
   const client = new AbortController();
@@ -210,7 +223,7 @@ test('aborts the engine when the HTTP client disconnects', { timeout: 8_000 }, a
   await started;
   client.abort();
   await disconnected;
-  const [report] = await finished as [WorkflowRunReport];
+  const [report] = await saveStarted as [WorkflowRunReport];
   assert.ok(report.status === 'cancelled' && report.error.code === 'ABORTED');
 });
 
@@ -220,4 +233,42 @@ test('returns a generic error if the database lookup throws', async t => {
   const response = await run(id, json({ input: null }, ownerToken));
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { error: 'Unable to process workflow request' });
+});
+
+test('returns a safe error when execution history cannot be saved', async t => {
+  const { save } = mockWorkflowRun(t);
+  save.mock.mockImplementation(async () => { throw new Error('private database details'); });
+  t.mock.method(console, 'error', () => {});
+  const response = await run(id, json({ input: { text: 'hi' } }, ownerToken));
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Unable to save execution history' });
+});
+
+test('preserves the partial timeout report if saving it fails', async t => {
+  const { save } = mockWorkflowRun(t);
+  const engine = require('../engine/execution-engine') as typeof import('../engine/execution-engine');
+  const partial = await engine.executeWorkflow(executionGraph(60_000), { text: 'hi' }, { timeoutMs: 100 });
+  assert.ok(partial.status === 'cancelled' && partial.error.code === 'TIMEOUT');
+  assert.ok(partial.nodes.length > 0);
+  t.mock.method(engine, 'executeWorkflow', async () => partial);
+  save.mock.mockImplementation(async () => { throw new Error('private database details'); });
+  t.mock.method(console, 'error', () => {});
+  const response = await run(id, json({ input: { text: 'hi' } }, ownerToken));
+  assert.equal(response.status, 504);
+  assert.deepEqual(await response.json(), {
+    workflowId: id, workflowName: draft.name, ...partial, historyError: 'Unable to save execution history',
+  });
+});
+
+test('returns a generic history error when PostgreSQL is unavailable', async t => {
+  const rejectQuery = async () => { throw new Error('private database details'); };
+  t.mock.method(historyService, 'listExecutions', rejectQuery);
+  t.mock.method(historyService, 'getExecution', rejectQuery);
+  t.mock.method(console, 'error', () => {});
+
+  for (const path of ['/executions', `/executions/${executionId}`]) {
+    const response = await fetch(`${server.url}/api${path}`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: 'Unable to retrieve execution history' });
+  }
 });

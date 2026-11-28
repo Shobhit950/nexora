@@ -5,7 +5,7 @@ import type { AuthLocals } from '../middleware/require-auth';
 import {
   createWorkflow, deleteWorkflow, getWorkflow, InvalidWorkflowGraphError, listWorkflows, updateWorkflow,
 } from '../services/workflow.service';
-import { runWorkflow } from '../services/workflow-run.service';
+import { ExecutionPersistenceError, runWorkflow } from '../services/workflow-run.service';
 import { runWorkflowSchema } from '../validators/workflow-run.validator';
 import {
   createWorkflowSchema, listWorkflowsSchema, updateWorkflowSchema, workflowParamsSchema,
@@ -69,6 +69,17 @@ export async function runWorkflowController(req: Request, res: AuthResponse) {
     }
 
     res.status(report.status === 'success' ? 200 : runErrorStatus[report.error.code]).json(report);
+  } catch (error) {
+    if (!(error instanceof ExecutionPersistenceError)) throw error;
+
+    console.error('Execution history save failed');
+    if (res.destroyed) return;
+    const { report, message } = error;
+    if (report.status === 'cancelled' && report.error.code === 'TIMEOUT') {
+      res.status(504).json({ ...report, historyError: message });
+      return;
+    }
+    res.status(500).json({ error: message });
   } finally {
     res.off('close', abort);
   }
