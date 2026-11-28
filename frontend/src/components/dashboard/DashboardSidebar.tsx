@@ -4,7 +4,6 @@ import type { User } from '../../auth/api';
 import { DashboardAvatar } from './DashboardAvatar';
 
 const upcomingNavigation = [
-  { label: 'Executions', icon: History },
   { label: 'Integrations', icon: Cable },
   { label: 'Settings', icon: Settings },
 ];
@@ -62,6 +61,11 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
           <Workflow size={19} aria-hidden="true" />
           <span className="dashboard-nav-label" aria-hidden="true">My Workflows</span>
           {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">My Workflows</span>}
+        </NavLink>
+        <NavLink to="/dashboard/executions" onClick={onClose} className="dashboard-nav-item" aria-label="Executions">
+          <History size={19} aria-hidden="true" />
+          <span className="dashboard-nav-label" aria-hidden="true">Executions</span>
+          {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Executions</span>}
         </NavLink>
         {upcomingNavigation.map(({ label, icon: Icon }) => (
           <div key={label} className="dashboard-nav-item dashboard-nav-upcoming"

@@ -1,0 +1,17 @@
+.execution-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  font-size: .73rem;
+  font-weight: 750;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.execution-status-badge[data-status="success"] { color: #8be6be; }
+.execution-status-badge[data-status="failed"] { color: #ff9eb2; }
+.execution-status-badge[data-status="cancelled"] { color: #f1c87a; }

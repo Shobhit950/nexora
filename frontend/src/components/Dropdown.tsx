@@ -27,7 +27,6 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
   const search = useRef({ text: '', at: 0 });
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [placement, setPlacement] = useState({ side: 'below', space: 256 });
   const reducedMotion = useReducedMotion();
   const selectedIndex = options.findIndex(option => option.value === value);
   const selected = options[selectedIndex];
@@ -40,32 +39,52 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
     const button = trigger.current;
     const menu = listbox.current;
     if (!button || !menu) return;
+    menu.showPopover();
 
     function positionMenu() {
       if (!button || !menu) return;
       const bounds = button.getBoundingClientRect();
       const viewport = window.visualViewport;
       const top = viewport?.offsetTop ?? 0;
-      const bottom = top + (viewport?.height ?? window.innerHeight);
-      const below = Math.max(0, Math.floor(bottom - bounds.bottom - 14));
-      const above = Math.max(0, Math.floor(bounds.top - top - 14));
+      const bottom = top + (viewport?.height ?? document.documentElement.clientHeight);
+      const left = (viewport?.offsetLeft ?? 0) + 8;
+      const right = left + (viewport?.width ?? document.documentElement.clientWidth) - 16;
+      const width = Math.min(Math.max(bounds.width, 185), right - left);
+      const below = Math.max(0, Math.floor(bottom - bounds.bottom - 15));
+      const above = Math.max(0, Math.floor(bounds.top - top - 15));
       const needed = Math.min(256, menu.scrollHeight + 2);
       const placeAbove = below < needed && above > below;
-      const next = { side: placeAbove ? 'above' : 'below', space: placeAbove ? above : below };
-      setPlacement(previous => previous.side === next.side && previous.space === next.space ? previous : next);
+      menu.dataset.side = placeAbove ? 'above' : 'below';
+      menu.style.width = width + 'px';
+      menu.style.left = Math.max(left, Math.min(bounds.right, right) - width) + 'px';
+      menu.style.maxHeight = Math.min(256, placeAbove ? above : below) + 'px';
+      menu.style.top = (placeAbove ? bounds.top - 7 - menu.offsetHeight : bounds.bottom + 7) + 'px';
     }
 
     positionMenu();
     menu.focus({ preventScroll: true });
     window.addEventListener('resize', positionMenu);
     window.addEventListener('scroll', positionMenu, true);
+    window.addEventListener('animationend', positionMenu, true);
     window.visualViewport?.addEventListener('resize', positionMenu);
+    window.visualViewport?.addEventListener('scroll', positionMenu);
+    const resize = new ResizeObserver(positionMenu);
+    resize.observe(button);
+    const intersection = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) setOpen(false);
+    });
+    intersection.observe(button);
     return () => {
+      intersection.disconnect();
+      resize.disconnect();
+      if (menu.matches(':popover-open')) menu.hidePopover();
       window.removeEventListener('resize', positionMenu);
       window.removeEventListener('scroll', positionMenu, true);
+      window.removeEventListener('animationend', positionMenu, true);
       window.visualViewport?.removeEventListener('resize', positionMenu);
+      window.visualViewport?.removeEventListener('scroll', positionMenu);
     };
-  }, [expanded]);
+  }, [expanded, options.length]);
 
   useLayoutEffect(() => {
     if (!expanded) return;
@@ -75,7 +94,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
     if (item.offsetTop < menu.scrollTop) menu.scrollTop = item.offsetTop;
     const itemBottom = item.offsetTop + item.offsetHeight;
     if (itemBottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = itemBottom - menu.clientHeight;
-  }, [activeIndex, expanded, placement.space]);
+  }, [activeIndex, expanded]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -126,7 +145,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
         select(activeIndex);
         break;
       case 'Tab':
-        setOpen(false);
+        closeWithFocus();
         break;
       case 'Escape':
         event.preventDefault();
@@ -155,7 +174,6 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
     }
   }
 
-  const offset = reducedMotion ? 0 : placement.side === 'above' ? 5 : -5;
   const optionId = (index: number) => id + '-option-' + index;
 
   return (
@@ -180,15 +198,9 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
           <ChevronDown size={15} />
         </motion.span>
       </button>
-      <motion.ul id={id} ref={listbox} className="nx-dropdown-list" role="listbox" aria-label={label}
+      <ul id={id} ref={listbox} popover="manual" className="nx-dropdown-list" role="listbox" aria-label={label}
         aria-activedescendant={expanded && options[activeIndex] ? optionId(activeIndex) : undefined}
-        aria-hidden={!expanded} tabIndex={-1} inert={!expanded} data-side={placement.side}
-        style={{ maxHeight: Math.min(256, placement.space) }}
-        initial={false}
-        animate={expanded
-          ? { opacity: 1, y: 0 }
-          : { opacity: 0, y: offset }}
-        transition={{ duration: reducedMotion ? 0 : .16, ease: 'easeOut' }}
+        aria-hidden={!expanded} tabIndex={-1}
         onKeyDown={move}
       >
         {options.map((option, index) => {
@@ -206,7 +218,7 @@ export function Dropdown<Value extends string>({ label, value, options, onChange
             </li>
           );
         })}
-      </motion.ul>
+      </ul>
     </div>
   );
 }

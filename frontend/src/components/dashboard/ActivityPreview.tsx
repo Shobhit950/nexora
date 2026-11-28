@@ -1,14 +1,9 @@
-import { Check, CircleAlert, History, Workflow, X } from 'lucide-react';
+import { CircleAlert, History, Workflow } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import type { ExecutionListItem } from '../../services/executionHistoryApi';
 import type { WorkflowSummary } from '../../services/workflowApi';
+import { ExecutionStatusBadge } from './ExecutionStatusBadge';
 import { WorkflowStatusBadge } from './WorkflowStatusBadge';
-
-export type ExecutionPreviewItem = {
-  id: string;
-  workflowName: string;
-  status: 'Success' | 'Failed';
-  executedAt: string;
-};
 
 const activityDate = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -66,29 +61,41 @@ export function WorkflowPreview({ workflows, loading, error, onRetry }: {
   );
 }
 
-export function ExecutionPreview({ executions, demo = false }: { executions: readonly ExecutionPreviewItem[]; demo?: boolean }) {
+export function ExecutionPreview({ executions, loading, error, onRetry }: {
+  executions: readonly ExecutionListItem[];
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
+}) {
   return (
     <section className="dashboard-surface dashboard-activity" aria-labelledby="recent-executions-title">
       <div className="dashboard-section-heading">
         <h2 id="recent-executions-title">Recent executions</h2>
-        {demo && <span className="dashboard-demo-tag">Demo data</span>}
+        <Link className="dashboard-workflows-link" to="/dashboard/executions">View all</Link>
       </div>
 
-      {executions.length ? (
+      {loading ? (
+        <p className="dashboard-empty" role="status">Loading executions…</p>
+      ) : error ? (
+        <div className="dashboard-empty">
+          <CircleAlert size={24} aria-hidden="true" />
+          <p role="alert">Unable to load recent executions.</p>
+          <button type="button" className="dashboard-workflows-link" onClick={onRetry}>Retry</button>
+        </div>
+      ) : executions.length ? (
         <ul className="dashboard-activity-list">
-          {executions.map(({ id, workflowName, executedAt, status }) => {
-            const Icon = status === 'Success' ? Check : X;
-            return (
-              <li className="dashboard-execution-row" key={id}>
-                <span className="dashboard-execution-icon" data-status={status} aria-hidden="true"><Icon size={15} strokeWidth={2.2} /></span>
+          {executions.map(({ id, workflowNameSnapshot, startedAt, status }) => (
+            <li key={id}>
+              <Link className="dashboard-execution-row" to={'/dashboard/executions/' + id}>
+                <span className="dashboard-activity-icon" aria-hidden="true"><History size={17} /></span>
                 <div className="dashboard-activity-details">
-                  <h3>{workflowName}</h3>
-                  <time dateTime={executedAt}>{activityDate.format(new Date(executedAt))}</time>
+                  <h3>{workflowNameSnapshot}</h3>
+                  <time dateTime={startedAt}>{activityDate.format(new Date(startedAt))}</time>
                 </div>
-                <span className="dashboard-status dashboard-execution-status" data-status={status}>{status === 'Success' ? 'Succeeded' : status}</span>
-              </li>
-            );
-          })}
+                <ExecutionStatusBadge status={status} />
+              </Link>
+            </li>
+          ))}
         </ul>
       ) : (
         <div className="dashboard-empty">

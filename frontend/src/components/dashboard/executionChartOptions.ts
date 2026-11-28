@@ -13,14 +13,14 @@ export const navigatorBounds = { left: plotBounds.left, right: plotBounds.right,
 
 const violet = '#a699ff';
 const cyan = '#76dfed';
-const warm = '#fb879b';
 const coolRamp = new graphic.LinearGradient(0, 0, 1, 0, [
   { offset: 0, color: violet }, { offset: 1, color: cyan },
 ]);
 
 export function executionAxisMaximum(buckets: readonly ExecutionBucket[], mode: ExecutionMode) {
-  const peak = Math.max(0, ...buckets.map(({ successful, failed }) =>
-    mode === 'bars' ? successful + failed : Math.max(successful, failed)));
+  const peak = Math.max(0, ...buckets.map(({ successful, failed, cancelled }) =>
+    mode === 'bars' ? successful + failed + cancelled : Math.max(successful, failed, cancelled)));
+  if (peak <= 4) return Math.max(1, peak);
   const target = (peak * 1.08) / 4;
   const unit = Math.pow(10, Math.floor(Math.log10(Math.max(1, target))));
   const step = [1, 2, 2.5, 5, 10].find(multiplier => multiplier * unit >= target) ?? 10;
@@ -70,14 +70,14 @@ export function buildExecutionChart({
     ],
     yAxis: [
       {
-        gridIndex: 0, type: 'value', silent: true, min: 0, max: maximum, interval: maximum / 4,
+        gridIndex: 0, type: 'value', silent: true, min: 0, max: maximum, interval: maximum <= 4 ? 1 : maximum / 4,
         axisLabel: { color: '#a49bb7', fontSize: 11, margin: 9 },
         splitLine: { lineStyle: { color: '#262135', type: [3, 5] } },
       },
       { gridIndex: 1, type: 'value', show: false, min: 0 },
     ],
     series: [
-      ...executionSeries.map(({ key, label, color }): LineSeriesOption | BarSeriesOption => {
+      ...executionSeries.map(({ key, label, color }, index): LineSeriesOption | BarSeriesOption => {
         const opacity = visibility[key] ? (emphasis && emphasis !== key ? 0.28 : 1) : 0;
         const success = key === 'successful';
         const stroke = success ? coolRamp : color;
@@ -90,8 +90,8 @@ export function buildExecutionChart({
           return {
             ...shared, type: 'bar', stack: 'executions', barMaxWidth: 34, barWidth: '64%',
             itemStyle: {
-              color: success ? '#9484f6' : warm, opacity,
-              borderRadius: success && visibility.failed ? 0 : [3, 3, 0, 0],
+              color: success ? '#9484f6' : color, opacity,
+              borderRadius: executionSeries.slice(index + 1).some(series => visibility[series.key]) ? 0 : [3, 3, 0, 0],
             },
           };
         }
@@ -101,8 +101,8 @@ export function buildExecutionChart({
           areaStyle: {
             opacity,
             color: new graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: success ? '#8e79fb55' : '#f86d8a3e' },
-              { offset: 1, color: success ? '#8e79fb04' : '#f86d8a03' },
+              { offset: 0, color: success ? '#8e79fb55' : color + '3e' },
+              { offset: 1, color: success ? '#8e79fb04' : color + '03' },
             ]),
           },
         };
@@ -110,7 +110,7 @@ export function buildExecutionChart({
       {
         id: 'overview', type: 'line', silent: true, smooth: 0.24, smoothMonotone: 'x', xAxisIndex: 1, yAxisIndex: 1,
         showSymbol: false, animation: false,
-        data: dataset.buckets.map(bucket => bucket.successful + bucket.failed),
+        data: dataset.buckets.map(bucket => bucket.successful + bucket.failed + bucket.cancelled),
         lineStyle: { color: '#9d87f1', width: 1.25 },
         areaStyle: { color: '#8870d836' },
       },

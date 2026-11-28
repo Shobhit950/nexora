@@ -8,8 +8,8 @@ import { inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
 import * as historyMapper from '../db/execution-history.mapper';
-import type { ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
-import { users } from '../db/schema';
+import type { ExecutionAnalyticsResponse, ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
+import { executions, users } from '../db/schema';
 import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
 import { executionGraph, json, startTestServer } from './workflow-run.fixtures';
@@ -254,7 +254,90 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
   assert.ok(refreshedToken);
   assert.equal((await api('/auth/me', { headers: { Authorization: `Bearer ${refreshedToken}` } })).status, 200);
 
-  assert.equal((await history()).pagination.total, 5);
+  const storedRuns = await history();
+  assert.equal(storedRuns.pagination.total, 5);
+  await t.test('analytics aggregate exact rolling windows with UTC buckets, redaction, and owner isolation', async () => {
+    const analyticsPath = '/executions/analytics';
+    assert.equal((await api(analyticsPath)).status, 401);
+    for (const query of ['?period=5d', '?period=7d&period=30d', '?userId=' + owner.id]) {
+      assert.equal((await api(analyticsPath + query, { headers: auth })).status, 400);
+    }
+
+    async function analytics(query = '', headers = { Authorization: `Bearer ${refreshedToken}` }) {
+      const response = await api(analyticsPath + query, { headers });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      return await response.json() as ExecutionAnalyticsResponse;
+    }
+
+    const empty = await analytics('', otherAuth);
+    assert.equal(empty.period, '7d');
+    assert.deepEqual(empty.metrics, {
+      total: 0, successful: 0, failed: 0, cancelled: 0, successRate: null, averageDurationMs: null,
+    });
+    assert.ok(empty.buckets.length >= 7 && empty.buckets.every(bucket => bucket.total === 0));
+
+    const now = Date.now();
+    const hour = 3_600_000;
+    const fixture = (userId: string, ageHours: number, status: 'success' | 'failed' | 'cancelled', durationMs: number) => ({
+      userId, status, durationMs,
+      workflowNameSnapshot: 'Analytics integration fixture',
+      startedAt: new Date(now - ageHours * hour),
+      finishedAt: new Date(now - ageHours * hour + durationMs),
+      input: { redacted: true, type: 'null' } as const,
+      output: status === 'success' ? { redacted: true, type: 'null' } as const : null,
+      errorCode: status === 'success' ? null : status === 'failed' ? 'NODE_EXECUTION_FAILED' as const : 'ABORTED' as const,
+      errorMessage: status === 'success' ? null : 'Analytics integration fixture',
+    });
+    await db.insert(executions).values([
+      fixture(owner.id, 6, 'success', 12),
+      fixture(owner.id, 3 * 24, 'failed', 24),
+      fixture(owner.id, 15 * 24, 'cancelled', 36),
+      fixture(owner.id, 60 * 24, 'success', 48),
+      fixture(owner.id, 100 * 24, 'success', 60),
+      fixture(other.id, 1, 'success', 999),
+    ]);
+
+    const ownDurations = storedRuns.items.reduce((sum, run) => sum + run.durationMs, 0);
+    const expected = [
+      { period: '24h', hours: 24, successful: 3, failed: 1, cancelled: 2, fixtureDuration: 12 },
+      { period: '7d', hours: 7 * 24, successful: 3, failed: 2, cancelled: 2, fixtureDuration: 36 },
+      { period: '30d', hours: 30 * 24, successful: 3, failed: 2, cancelled: 3, fixtureDuration: 72 },
+      { period: '90d', hours: 90 * 24, successful: 4, failed: 2, cancelled: 3, fixtureDuration: 120 },
+    ] as const;
+    for (const { period, hours, successful, failed, cancelled, fixtureDuration } of expected) {
+      const result = await analytics('?period=' + period);
+      const total = successful + failed + cancelled;
+      const bucketSize = (period === '24h' ? 1 : 24) * hour;
+      const from = Date.parse(result.from);
+      const to = Date.parse(result.to);
+      const firstBucket = Math.floor(from / bucketSize) * bucketSize;
+      const lastBucket = Math.floor((to - 1) / bucketSize) * bucketSize;
+      assert.equal(result.period, period);
+      assert.equal(result.resolution, period === '24h' ? 'hour' : 'day');
+      assert.equal(result.timezone, 'UTC');
+      assert.equal(to - from, hours * hour);
+      assert.deepEqual(result.metrics, {
+        total, successful, failed, cancelled, successRate: successful / total,
+        averageDurationMs: result.metrics.averageDurationMs,
+      });
+      assert.ok(result.metrics.averageDurationMs !== null);
+      assert.ok(Math.abs(result.metrics.averageDurationMs - (ownDurations + fixtureDuration) / total) < 1e-9);
+      assert.equal(result.buckets.length, 1 + (lastBucket - firstBucket) / bucketSize);
+      assert.ok(result.buckets.some(bucket => bucket.total === 0));
+      for (const [index, bucket] of result.buckets.entries()) {
+        assert.equal(Date.parse(bucket.start), firstBucket + index * bucketSize);
+        assert.equal(bucket.total, bucket.successful + bucket.failed + bucket.cancelled);
+      }
+      for (const key of ['total', 'successful', 'failed', 'cancelled'] as const) {
+        assert.equal(result.buckets.reduce((sum, bucket) => sum + bucket[key], 0), result.metrics[key]);
+      }
+      assert.doesNotMatch(JSON.stringify(result), /Analytics integration fixture|test-only-sensitive-value|workflowNameSnapshot/);
+    }
+    assert.deepEqual((await analytics('?period=90d', otherAuth)).metrics, {
+      total: 1, successful: 1, failed: 0, cancelled: 0, successRate: 1, averageDurationMs: 999,
+    });
+  });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);
 

@@ -9,7 +9,7 @@ import { Link, useBlocker, useOutletContext, useParams } from 'react-router-dom'
 import { authError, readSession } from '../auth/api';
 import { WorkflowStatusBadge } from '../components/dashboard/WorkflowStatusBadge';
 import {
-  createEdge, createNode, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
+  createEdge, createNode, executionGraphHint, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
   type ConnectionEndpoints, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
 } from '../components/workflow-editor/graph';
 import { WorkflowCanvas } from '../components/workflow-editor/WorkflowCanvas';
@@ -99,6 +99,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const inspectorOpen = compact ? drawer === 'inspector' : inspectorDocked;
 
   const dirty = signature !== savedBaseline.signature;
+  const graphHint = useMemo(() => executionGraphHint(graphDraft(graph), savedBaseline.edges), [graph, savedBaseline.edges]);
   const report = execution?.phase === 'report' ? execution.report : null;
   const graphChanged = execution?.phase === 'report' && execution.signature !== signature;
   const inspectNode = useCallback((nodeId: string) => {
@@ -300,6 +301,10 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
         <div className="editor-title-group">
           <Link to={workflowsPath} className="editor-back"><ArrowLeft size={16} aria-hidden="true" /> My Workflows</Link>
           <div className="editor-title-line"><h1>{workflow.name}</h1><WorkflowStatusBadge status={workflow.status} /></div>
+          <div className="editor-graph-readiness" data-ready={!graphHint} role="status">
+            {graphHint ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+            <span><strong>{graphHint ? 'Needs attention' : 'Ready to run'}</strong>{graphHint && <small>{graphHint}</small>}</span>
+          </div>
           {workflow.description && <p className="editor-workflow-description">{workflow.description}</p>}
         </div>
         <div className="editor-toolbar-actions">

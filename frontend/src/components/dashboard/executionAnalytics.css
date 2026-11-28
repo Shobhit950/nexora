@@ -1,6 +1,7 @@
 .execution-analytics {
   --execution-success: #a699ff;
   --execution-failure: #fb879b;
+  --execution-cancelled: #f1c87a;
   --execution-muted: #ada4bd;
   --execution-border: #30293f;
   --execution-focus: #b7a8ff;
@@ -24,19 +25,11 @@
 
 .execution-heading-title { justify-content: flex-start; gap: 8px 11px; }
 .execution-heading h2 { font: 700 1.3rem/1.2 var(--display); letter-spacing: -.028em; }
-.execution-heading-copy > p { margin-top: 6px; color: var(--execution-muted); font-size: .8125rem; }
-.execution-demo-badge {
-  padding: 3px 7px;
-  border: 1px solid #7d64936e;
-  border-radius: 5px;
-  background: #76509725;
-  color: #e0c6fa;
-  font-size: .66rem;
-  font-weight: 800;
-  letter-spacing: .075em;
-  line-height: 1.3;
-  text-transform: uppercase;
+.execution-chart-state {
+  display: grid; min-height: 175px; place-content: center; justify-items: center; gap: 9px;
+  color: var(--execution-muted); font-size: .875rem;
 }
+.execution-zero-message { padding: 10px 14px 0; color: var(--execution-muted); font-size: .8rem; }
 
 .execution-segmented {
   display: flex;
@@ -78,7 +71,7 @@
 
 .execution-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 1px;
   overflow: hidden;
   margin: 18px 0 14px;
@@ -103,6 +96,7 @@
 }
 .execution-analytics [data-series="successful"] { --series-color: var(--execution-success); }
 .execution-analytics [data-series="failed"] { --series-color: var(--execution-failure); }
+.execution-analytics [data-series="cancelled"] { --series-color: var(--execution-cancelled); }
 
 .execution-chart-card {
   min-width: 0;
@@ -305,8 +299,7 @@
   margin: 10px 0 12px;
   border-radius: 4px;
 }
-.execution-breakdown span:first-child { background: var(--execution-success); }
-.execution-breakdown span:last-child { background: var(--execution-failure); }
+.execution-breakdown span { background: var(--series-color); }
 .execution-empty { padding: 28px 14px; color: var(--execution-muted); font-size: .875rem; }
 
 @media (max-width: 600px) {

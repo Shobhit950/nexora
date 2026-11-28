@@ -13,6 +13,10 @@
 .editor-back { display: inline-flex; align-items: center; gap: 6px; color: #ceabff; font-size: .82rem; }
 .editor-back:hover { text-decoration: underline; text-underline-offset: 4px; }
 .editor-workflow-description { margin-top: 6px; color: var(--dashboard-muted); font-size: .83rem; overflow-wrap: anywhere; }
+.editor-graph-readiness { display: flex; align-items: flex-start; gap: 6px; margin-top: 7px; color: #ebc08e; font-size: .78rem; }
+.editor-graph-readiness[data-ready="true"] { color: #a1e2ca; }
+.editor-graph-readiness svg { flex: none; }
+.editor-graph-readiness small { margin-inline-start: 7px; color: var(--dashboard-muted); font-size: inherit; }
 .editor-toolbar-actions, .editor-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .editor-toolbar-actions { justify-content: flex-end; gap: 8px 13px; }
 .editor-tools .editor-icon-button { width: 38px; min-height: 38px; padding: 6px; }
@@ -65,7 +69,7 @@
 .editor-alert svg { flex-shrink: 0; }
 .editor-recovered { color: #efd1a7; border-color: #c5976e63; background: #312637; }
 
-.editor-workspace { display: flex; align-items: stretch; min-width: 0; gap: 10px; }
+.editor-workspace { --editor-workspace-height: max(470px, calc(100svh - var(--editor-height-reserve, 240px))); display: flex; align-items: stretch; min-width: 0; gap: 10px; }
 .editor-panel[hidden] { display: none; }
 .editor-panel {
   min-width: 0;
@@ -102,7 +106,7 @@
 .editor-canvas {
   position: relative;
   flex: 1 1 0;
-  height: max(470px, calc(100svh - var(--editor-height-reserve, 240px)));
+  height: var(--editor-workspace-height);
   min-width: 0;
   border: 1px solid #514066;
   border-radius: 12px;

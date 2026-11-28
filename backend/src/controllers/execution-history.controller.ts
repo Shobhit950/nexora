@@ -1,13 +1,19 @@
 import type { ErrorRequestHandler, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import type { AuthLocals } from '../middleware/require-auth';
+import { getExecutionAnalytics } from '../services/execution-analytics.service';
 import { getExecution, listExecutions } from '../services/execution-history.service';
-import { executionParamsSchema, listExecutionsSchema } from '../validators/execution-history.validator';
+import { executionAnalyticsSchema, executionParamsSchema, listExecutionsSchema } from '../validators/execution-history.validator';
 
 type AuthResponse = Response<unknown, AuthLocals>;
 
 export async function listExecutionsController(req: Request, res: AuthResponse) {
   res.json(await listExecutions(res.locals.userId, listExecutionsSchema.parse(req.query)));
+}
+
+export async function getExecutionAnalyticsController(req: Request, res: AuthResponse) {
+  const { period } = executionAnalyticsSchema.parse(req.query);
+  res.json(await getExecutionAnalytics(res.locals.userId, period));
 }
 
 export async function getExecutionController(req: Request, res: AuthResponse) {

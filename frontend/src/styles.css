@@ -15,6 +15,7 @@ body { margin: 0; min-width: 280px; }
 button, input { font: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid #c8aaff; outline-offset: 4px; }
+.editor-copy-buffer { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 .auth-shell {
   min-height: 100svh;

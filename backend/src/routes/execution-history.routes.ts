@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import {
-  getExecutionController, handleExecutionHistoryError, listExecutionsController,
+  getExecutionAnalyticsController, getExecutionController, handleExecutionHistoryError, listExecutionsController,
 } from '../controllers/execution-history.controller';
 import { requireAuth } from '../middleware/require-auth';
 
@@ -12,5 +12,6 @@ executionHistoryRouter.use((_req, res, next) => {
 });
 executionHistoryRouter.use(requireAuth);
 executionHistoryRouter.get('/', listExecutionsController);
+executionHistoryRouter.get('/analytics', getExecutionAnalyticsController);
 executionHistoryRouter.get('/:id', getExecutionController);
 executionHistoryRouter.use(handleExecutionHistoryError);

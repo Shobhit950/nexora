@@ -175,12 +175,16 @@ html:has(.dashboard-shell) { scrollbar-color: #594372 #100d1b; }
 .dashboard-section-heading h2 { font: 680 1.16rem/1.25 var(--display); letter-spacing: -.025em; }
 .dashboard-metric-heading { flex-wrap: wrap; justify-content: flex-start; padding: 0 0 12px; }
 .dashboard-metric-range { margin-left: auto; color: var(--dashboard-muted); font-size: .76rem; }
-.dashboard-demo-tag { flex: none; padding: 3px 7px; border: 1px solid #40384d; border-radius: 5px; color: #c6b8d4; font-size: .69rem; font-weight: 720; line-height: 1.25; }
 
 .dashboard-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .dashboard-metric { position: relative; display: grid; justify-items: start; gap: 12px; min-height: 114px; min-width: 0; padding: 16px; transition: border-color .2s, translate .2s, box-shadow .2s; }
 .dashboard-metric:hover { border-color: #645277; translate: 0 -2px; box-shadow: 0 6px 15px #09061255; }
 .dashboard-metric dt { align-self: start; max-width: calc(100% - 43px); color: #c8bfd9; font-size: .79rem; font-weight: 760; line-height: 1.35; }
+.dashboard-metric:has(.dashboard-metric-help[open]) { z-index: 3; overflow: visible; }
+.dashboard-metric-help { display: inline-block; margin-inline-start: 5px; vertical-align: middle; }
+.dashboard-metric-help summary { display: flex; padding: 2px; color: #c9adf2; cursor: pointer; list-style: none; }
+.dashboard-metric-help summary::-webkit-details-marker { display: none; }
+.dashboard-metric-help p { position: absolute; z-index: 1; inset: 42px 9px auto; padding: 8px; border: 1px solid #6f5288; border-radius: 7px; background: #2b203a; color: #f0e5ff; font-weight: 600; }
 .dashboard-metric dd { align-self: end; font: 700 2.15rem/1 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .dashboard-metric-icon { position: absolute; top: 14px; right: 14px; display: grid; width: 37px; aspect-ratio: 1; place-items: center; border: 1px solid color-mix(in srgb, var(--dashboard-tone), transparent 79%); border-radius: 9px; background: color-mix(in srgb, var(--dashboard-tone), transparent 94%); color: var(--dashboard-tone); }
 .dashboard-metric[data-tone="violet"] { --dashboard-tone: var(--dashboard-violet); }
@@ -205,9 +209,6 @@ html:has(.dashboard-shell) { scrollbar-color: #594372 #100d1b; }
 .dashboard-status i { width: 5px; height: 5px; border-radius: 100%; background: currentColor; }
 .dashboard-status[data-status="Active"], .dashboard-status[data-status="Success"] { --status-color: var(--dashboard-green); }
 .dashboard-status[data-status="Failed"] { --status-color: var(--dashboard-rose); }
-.dashboard-execution-icon { display: grid; width: 31px; aspect-ratio: 1; place-items: center; border: 1px solid #3c5e55; border-radius: 50%; background: #202d2d; color: var(--dashboard-green); }
-.dashboard-execution-icon[data-status="Failed"] { border-color: #634354; background: #322332; color: var(--dashboard-rose); }
-.dashboard-execution-status { border: 0; border-radius: 5px; background: color-mix(in srgb, var(--status-color), transparent 92%); padding: 3px 7px; letter-spacing: .01em; }
 .dashboard-empty { display: grid; justify-items: center; gap: 8px; padding: 25px 18px 32px; color: var(--dashboard-violet); text-align: center; }
 .dashboard-empty h3 { color: var(--dashboard-text); font-weight: 800; }
 .dashboard-empty p { max-width: 34ch; color: var(--dashboard-muted); font-size: .86rem; }

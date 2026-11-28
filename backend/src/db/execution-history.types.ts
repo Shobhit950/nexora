@@ -32,6 +32,19 @@ export type ExecutionHistoryListResponse = {
   pagination: ExecutionHistoryPagination;
 };
 
+export const executionAnalyticsPeriods = ['24h', '7d', '30d', '90d'] as const;
+export type ExecutionAnalyticsPeriod = typeof executionAnalyticsPeriods[number];
+export type ExecutionCounts = { total: number; successful: number; failed: number; cancelled: number };
+export type ExecutionAnalyticsResponse = {
+  period: ExecutionAnalyticsPeriod;
+  resolution: 'hour' | 'day';
+  timezone: 'UTC';
+  from: string;
+  to: string;
+  metrics: ExecutionCounts & { successRate: number | null; averageDurationMs: number | null };
+  buckets: (ExecutionCounts & { start: string })[];
+};
+
 export type ExecutionDetailsResponse = ExecutionResponse & {
   steps: SerializedTiming<Omit<StoredExecutionStep, 'executionId'>>[];
 };

@@ -1,45 +1,51 @@
+import type { ExecutionAnalyticsData } from '../../services/executionHistoryApi';
+
 export const executionRanges = [
-  { value: 1, label: '24H', description: 'Last 24 hours' },
-  { value: 7, label: '7D', description: 'Last 7 days' },
-  { value: 30, label: '30D', description: 'Last 30 days' },
-  { value: 90, label: '90D', description: 'Last 90 days' },
+  { value: '24h', label: '24H', description: 'Last 24 hours' },
+  { value: '7d', label: '7D', description: 'Last 7 days' },
+  { value: '30d', label: '30D', description: 'Last 30 days' },
+  { value: '90d', label: '90D', description: 'Last 90 days' },
 ] as const;
 
 export type ExecutionRange = typeof executionRanges[number]['value'];
-export type ExecutionResolution = 'hour' | 'day';
-export type ExecutionBucket = { start: number; successful: number; failed: number };
+export type ExecutionResolution = ExecutionAnalyticsData['resolution'];
+export type ExecutionBucket = { start: number } & Record<ExecutionSeries, number>;
 export type ExecutionDataset = {
   resolution: ExecutionResolution;
   buckets: readonly ExecutionBucket[];
-  source: 'demo' | 'live';
-};
-
-export type ExecutionActivitySource = {
-  getDataset(range: ExecutionRange): ExecutionDataset;
 };
 
 export type ExecutionWindow = { start: number; end: number }; // Start inclusive, end exclusive.
-export type ExecutionSeries = 'successful' | 'failed';
+export type ExecutionSeries = 'successful' | 'failed' | 'cancelled';
 export type ExecutionMode = 'area' | 'bars';
 
 export const executionSeries = [
   { key: 'successful', label: 'Successful', color: '#a699ff' },
   { key: 'failed', label: 'Failed', color: '#fb879b' },
+  { key: 'cancelled', label: 'Cancelled', color: '#f1c87a' },
 ] as const;
 
-export function executionTotals(successful: number, failed: number) {
-  const total = successful + failed;
-  return { successful, failed, total, successRate: total ? successful / total : null };
+export function toExecutionDataset({ resolution, buckets }: ExecutionAnalyticsData): ExecutionDataset {
+  return { resolution, buckets: buckets.map(bucket => ({
+    start: Date.parse(bucket.start), successful: bucket.successful, failed: bucket.failed, cancelled: bucket.cancelled,
+  })) };
+}
+
+export function executionTotals(successful: number, failed: number, cancelled: number) {
+  const total = successful + failed + cancelled;
+  return { successful, failed, cancelled, total, successRate: total ? successful / total : null };
 }
 
 export function summarizeExecutions(buckets: readonly ExecutionBucket[]) {
   let successful = 0;
   let failed = 0;
+  let cancelled = 0;
   for (const bucket of buckets) {
     successful += bucket.successful;
     failed += bucket.failed;
+    cancelled += bucket.cancelled;
   }
-  return executionTotals(successful, failed);
+  return executionTotals(successful, failed, cancelled);
 }
 
 const number = new Intl.NumberFormat();

@@ -13,6 +13,7 @@ const { default: app } = require('../app') as typeof import('../app');
 const { signAccessToken } = require('../services/access-token.service') as typeof import('../services/access-token.service');
 const workflowService = require('../services/workflow.service') as typeof import('../services/workflow.service');
 const historyService = require('../services/execution-history.service') as typeof import('../services/execution-history.service');
+const analyticsService = require('../services/execution-analytics.service') as typeof import('../services/execution-analytics.service');
 
 const ownerId = randomUUID();
 const otherId = randomUUID();
@@ -264,11 +265,13 @@ test('returns a generic history error when PostgreSQL is unavailable', async t =
   const rejectQuery = async () => { throw new Error('private database details'); };
   t.mock.method(historyService, 'listExecutions', rejectQuery);
   t.mock.method(historyService, 'getExecution', rejectQuery);
+  const analytics = t.mock.method(analyticsService, 'getExecutionAnalytics', rejectQuery);
   t.mock.method(console, 'error', () => {});
 
-  for (const path of ['/executions', `/executions/${executionId}`]) {
+  for (const path of ['/executions', `/executions/${executionId}`, '/executions/analytics']) {
     const response = await fetch(`${server.url}/api${path}`, { headers: { Authorization: `Bearer ${ownerToken}` } });
     assert.equal(response.status, 500);
     assert.deepEqual(await response.json(), { error: 'Unable to retrieve execution history' });
   }
+  assert.deepEqual(analytics.mock.calls.map(call => call.arguments), [[ownerId, '7d']]);
 });

@@ -176,3 +176,30 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
   }
   return { graph };
 }
+
+// Advisory execution checks. Draft serialization and the server remain authoritative.
+export function executionGraphHint(draft: ReturnType<typeof graphDraft>, savedEdges: WorkflowEdge[]) {
+  const prepared = prepareGraph(draft, savedEdges);
+  if ('error' in prepared) return prepared.error;
+  const { nodes, edges } = prepared.graph;
+  const triggers = nodes.filter(node => node.type === 'manualTrigger');
+  if (!triggers.length) return 'Add a Manual Trigger to start the workflow.';
+  if (triggers.length > 1) return 'Keep one Manual Trigger and remove the extras.';
+
+  const next = new Map<string, string>();
+  const incoming = new Set<string>();
+  const triggerId = triggers[0].id;
+  for (const { source, target } of edges) {
+    if (target === triggerId) return 'Remove the connection into the Manual Trigger.';
+    if (next.has(source) || incoming.has(target)) return 'Connect nodes in a single path without branches or merges.';
+    next.set(source, target);
+    incoming.add(target);
+  }
+  const visited = new Set<string>();
+  for (const node of nodes) {
+    if (incoming.has(node.id)) continue;
+    for (let id: string | undefined = node.id; id !== undefined; id = next.get(id)) visited.add(id);
+  }
+  if (visited.size !== nodes.length) return 'Remove the circular connection to make the workflow executable.';
+  if (incoming.size !== nodes.length - 1) return 'Connect every node in one path starting from the Manual Trigger.';
+}

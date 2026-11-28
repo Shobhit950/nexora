@@ -10,6 +10,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api/workflows': { target: 'http://localhost:8000' },
+      '/api/executions': { target: 'http://localhost:8000' },
       '/api/auth': {
         target: 'http://localhost:8000',
         configure(proxy) {

@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react';
+import { Info, type LucideIcon } from 'lucide-react';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
 import { useEffect } from 'react';
 import { moveSpotlight } from './spotlight';
@@ -9,11 +9,12 @@ type MetricCardProps = {
   icon: LucideIcon;
   tone: 'violet' | 'cyan' | 'green' | 'rose';
   order: number;
+  description?: string;
 };
 
 const numberFormat = new Intl.NumberFormat();
 
-export function MetricCard({ label, value, icon: Icon, tone, order }: MetricCardProps) {
+export function MetricCard({ label, value, icon: Icon, tone, order, description }: MetricCardProps) {
   const reducedMotion = useReducedMotion();
   const counter = useMotionValue(reducedMotion ? value ?? 0 : 0);
   const display = useTransform(counter, number => numberFormat.format(Math.round(number)));
@@ -38,7 +39,12 @@ export function MetricCard({ label, value, icon: Icon, tone, order }: MetricCard
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: reducedMotion ? 0 : .34, delay: reducedMotion ? 0 : order * .07 }}
     >
-      <dt>{label}</dt>
+      <dt>{label}{description && (
+        <details className="dashboard-metric-help">
+          <summary aria-label={'About ' + label}><Info size={14} aria-hidden="true" /></summary>
+          <p>{description}</p>
+        </details>
+      )}</dt>
       <dd>
         {value === null ? <><span className="sr-only">Unavailable</span><span aria-hidden="true">?</span></> : <>
           <span className="sr-only">{numberFormat.format(value)}</span>

@@ -26,6 +26,7 @@ const date = new Intl.DateTimeFormat(undefined, {
 export const runTime = (stamp: string) => date.format(new Date(stamp));
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 export const shortRunTime = (stamp: string) => time.format(new Date(stamp));
+export const shortExecutionId = (value: string) => value.length > 16 ? value.slice(0, 8) + '…' + value.slice(-4) : value;
 
 export async function copyRunJson(text: string, trigger: HTMLButtonElement): Promise<boolean> {
   if (navigator.clipboard?.writeText) {

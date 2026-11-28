@@ -15,6 +15,8 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then(module => 
 const DashboardLayout = lazy(() => import('./layouts/DashboardLayout').then(module => ({ default: module.DashboardLayout })));
 const WorkflowsPage = lazy(() => import('./pages/WorkflowsPage').then(module => ({ default: module.WorkflowsPage })));
 const WorkflowEditorPage = lazy(() => import('./pages/WorkflowEditorPage').then(module => ({ default: module.WorkflowEditorPage })));
+const ExecutionsPage = lazy(() => import('./pages/ExecutionsPage').then(module => ({ default: module.ExecutionsPage })));
+const ExecutionDetailsPage = lazy(() => import('./pages/ExecutionDetailsPage').then(module => ({ default: module.ExecutionDetailsPage })));
 const LandingPage = lazy(() => import('./pages/LandingPage').then(module => ({ default: module.LandingPage })));
 
 const router = createBrowserRouter(createRoutesFromElements(
@@ -32,6 +34,8 @@ const router = createBrowserRouter(createRoutesFromElements(
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/dashboard/workflows" element={<WorkflowsPage />} />
         <Route path="/dashboard/workflows/:id" element={<WorkflowEditorPage />} />
+        <Route path="/dashboard/executions" element={<ExecutionsPage />} />
+        <Route path="/dashboard/executions/:id" element={<ExecutionDetailsPage />} />
       </Route>
     </Route>
     <Route path="/" element={<Suspense><LandingPage /></Suspense>} />

@@ -13,11 +13,13 @@
 
 The API accepts uncompressed JSON bodies up to 16 KiB and limits nesting within `input` to 24 levels. Only JSON-compatible values and safe object keys are allowed. For graphs with a Text Transform node, supply a string at `input.text`. Other input fields are passed through the built-in nodes. Graphs without a Text Transform can accept any permitted JSON value, including `null`. The runner gets its user identity from the JWT and its graph from PostgreSQL.
 
-The lookup matches the workflow UUID and authenticated user UUID in the same PostgreSQL query. The Phase 3A engine receives the saved JSONB nodes and edges after the lookup completes. It validates the graph and runs the nodes in edge order. Draft status is compatible with manual execution. Running a workflow leaves the saved row untouched and does not keep a database transaction open.
+The lookup matches the workflow UUID and authenticated user UUID in the same PostgreSQL query. The engine receives the saved JSONB nodes and edges after the lookup completes. It validates the graph and runs the nodes in edge order. Draft status is compatible with manual execution. The engine runs outside the transaction used to save history.
 
 ## Response
 
 An execution report includes `workflowId`, `workflowName`, `status`, `startedAt`, `finishedAt`, `durationMs`, `output`, and an ordered `nodes` array. Overall and per-node statuses are `success`, `failed`, or `cancelled`. Timestamps are UTC ISO 8601 strings. A failed or cancelled report has a null final output and an `error` with a stable code and message. Node results include input and timing, plus output on success or an error on failure.
+
+The report includes `executionId` after its history record commits. Pre-execution validation failures are excluded from history. If a timeout report cannot be saved, the HTTP 504 response includes `historyError` alongside the partial report.
 
 | HTTP status | Meaning |
 | --- | --- |
@@ -63,11 +65,11 @@ Start the backend against the local PostgreSQL database with the existing migrat
 Run these from `backend`.
 
 - `npm test` builds the backend and runs the Phase 3A engine tests and HTTP tests with a mocked database lookup. It uses the real JWT middleware and execution engine.
-- `npm run test:integration` requires the configured, migrated development PostgreSQL database. It creates isolated test accounts, saves and runs a draft through the API, verifies ownership and existing workflow CRUD and session routes, and removes its fixtures.
+- `npm run test:integration` requires the configured, migrated development PostgreSQL database. It creates isolated test accounts, verifies workflow execution, history, analytics, ownership and session routes, and removes its fixtures.
 
 ## Execution history storage
 
-Migration `0002_add_execution_history.sql` defines the storage for completed execution reports. The current run endpoint returns its report directly. A later phase will persist the execution row and its ordered steps together in one transaction.
+Migration `0002_add_execution_history.sql` defines the storage for completed execution reports. The run endpoint persists the execution row and its ordered steps together in one transaction.
 
 | Execution field | Purpose |
 | --- | --- |
@@ -99,6 +101,20 @@ Use workflow names and node IDs as non-secret labels. The name snapshot and node
 
 ### Ownership and retention
 
-Every history list or detail query must scope by the authenticated user's UUID. Authorize step reads through the owner-scoped execution row. A persistence implementation should derive the owner and workflow IDs from the existing authenticated run and handle workflow deletion during a run. Execution indexes cover newest-first lists, workflow and status filters, and owner-scoped time ranges for chart counts and duration summaries. The unique step index supports ordered retrieval and the `createdAt` index supports expiry jobs.
+History and analytics queries scope by the authenticated user's UUID. Step reads are authorized through the parent execution. Execution indexes cover newest-first lists, workflow and status filters, and owner-scoped time ranges for chart counts and duration summaries. The unique step index supports ordered retrieval.
 
-Choose a retention period before enabling history writes. Delete expired executions in batches so their steps cascade. Any aggregate charts that need a longer window can retain owner-scoped counts and duration summaries under a separate policy. Account deletion should also be reflected in backups and derived data according to the deployment's retention policy.
+## History and analytics endpoints
+
+Use Bearer authentication for each request. All three endpoints return `Cache-Control: no-store`.
+
+| Request | Response |
+| --- | --- |
+| `GET /api/executions?page=1&limit=20` | Newest-first execution summaries and pagination totals. Optional `workflowId` and `status` filters. Page and limit are capped at 10,000 and 100. |
+| `GET /api/executions/:id` | A single execution with safe errors, redacted payload markers, and steps in ascending `stepOrder`. Retained records for deleted workflows have `workflowId: null`. Missing and other-user IDs return HTTP 404. |
+| `GET /api/executions/analytics?period=7d` | The authenticated owner's counts, success rate, average duration, and chronological time buckets for the requested period. |
+
+Analytics accepts `24h`, `7d`, `30d`, or `90d` and defaults to `7d`. Invalid query parameters return HTTP 400. The response contains `period`, `resolution`, `timezone`, `from`, `to`, `metrics`, and `buckets`. Counts use execution start times in the rolling half-open interval `[from, to)`.
+
+- `metrics` contains `total`, `successful`, `failed`, `cancelled`, `successRate`, and `averageDurationMs`. The rate is successful runs divided by all runs in the range. Average duration is the mean across all outcomes. Both values are `null` for an empty range.
+- `buckets` contains the four counts and the UTC start timestamp for each intersecting calendar interval. The `24h` range uses UTC hours. The other ranges use UTC days of 24 hours each. The first and last buckets can be partial, and empty buckets have zero counts. Bucket totals add up to the overall totals.
+- PostgreSQL calculates the aggregates independently of history pagination. The dashboard uses those aggregates for the selected period and sums returned bucket counts when the chart is zoomed.

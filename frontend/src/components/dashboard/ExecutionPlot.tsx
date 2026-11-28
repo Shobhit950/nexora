@@ -132,6 +132,9 @@ export function ExecutionPlot({
   if (!visible.length) return <p className="execution-empty">No execution activity for this range.</p>;
 
   const showHover = hovered && activeIndex >= 0 && !brush && !direct;
+  const visibleSeries = executionSeries.filter(({ key }) => visibility[key]);
+  const markerHeight = hovered ? visibleSeries.reduce((height, { key }) =>
+    mode === 'bars' ? height + hovered[key] : Math.max(height, hovered[key]), 0) : 0;
   return (
     <div className="execution-stage">
       <ExecutionCanvas dataset={dataset} visible={visible} mode={mode} visibility={visibility} emphasis={emphasis}
@@ -163,7 +166,7 @@ export function ExecutionPlot({
           setKeyboardActive(true);
           setHover(visible[next].start);
         }}>
-        {!visibility.successful && !visibility.failed && <span className="execution-plot-message">Both series are hidden</span>}
+        {!visibleSeries.length && <span className="execution-plot-message">All series are hidden</span>}
         {brush && (
           <div className="execution-brush" aria-hidden="true" style={{
             left: `${brush.start / visible.length * 100}%`, width: `${(brush.end - brush.start) / visible.length * 100}%`,
@@ -171,9 +174,9 @@ export function ExecutionPlot({
         )}
         {showHover && (
           <div className="execution-crosshair" style={{ left: `${activeFraction * 100}%` }} aria-hidden="true">
-            {executionSeries.map(({ key }) => {
-              if (!visibility[key]) return null;
-              const offset = mode === 'bars' && key === 'failed' && visibility.successful ? hovered.successful : 0;
+            {visibleSeries.map(({ key }, index) => {
+              const offset = mode === 'bars' ? visibleSeries.slice(0, index)
+                .reduce((sum, series) => sum + hovered[series.key], 0) : 0;
               return <span key={key} className="execution-marker" data-series={key}
                 style={{ top: `${(1 - (hovered[key] + offset) / maximum) * 100}%` }} />;
             })}
@@ -190,7 +193,7 @@ export function ExecutionPlot({
             transition={{ duration: reducedMotion ? 0 : 0.13 }}>
             <div className="execution-tooltip" data-side={activeFraction <= 0.5 ? 'right' : 'left'} style={{
               '--point-x': `${activeFraction * 100}%`,
-              '--point-y': `${(1 - hovered.successful / maximum) * 100}%`,
+              '--point-y': `${(1 - markerHeight / maximum) * 100}%`,
             } as CSSProperties}>
               <ExecutionTooltip bucket={hovered} resolution={dataset.resolution} />
             </div>
