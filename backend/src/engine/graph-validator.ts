@@ -1,24 +1,25 @@
 import { z } from 'zod';
 import {
-  workflowEdgesSchema, workflowNodesSchema, type ConfiguredWorkflowNode,
+  executableWorkflowNodesSchema, workflowEdgesSchema, workflowNodesSchema, type ExecutableWorkflowNode,
 } from '../validators/workflow-graph.schema';
 import type { GraphIssue } from './execution.types';
 import { executionPath } from './graph-traversal';
 
 const graphSchema = z.object({ nodes: workflowNodesSchema, edges: workflowEdgesSchema });
+const httpGraphSchema = graphSchema.extend({ nodes: executableWorkflowNodesSchema });
 
 type GraphValidation =
-  | { valid: true; orderedNodes: ConfiguredWorkflowNode[] }
+  | { valid: true; orderedNodes: ExecutableWorkflowNode[] }
   | { valid: false; issues: GraphIssue[] };
 
 function invalid(issue: GraphIssue): GraphValidation {
   return { valid: false, issues: [issue] };
 }
 
-export function validateExecutionGraph(graph: unknown): GraphValidation {
+export function validateExecutionGraph(graph: unknown, enableHttpRequest = false): GraphValidation {
   let parsed;
   try {
-    parsed = graphSchema.safeParse(graph);
+    parsed = (enableHttpRequest ? httpGraphSchema : graphSchema).safeParse(graph);
   } catch {
     return invalid({ code: 'INVALID_CONFIGURATION', message: 'Workflow graph must contain readable node and edge data.' });
   }
@@ -35,7 +36,7 @@ export function validateExecutionGraph(graph: unknown): GraphValidation {
   }
 
   const { nodes, edges } = parsed.data;
-  const nodeById = new Map<string, ConfiguredWorkflowNode>();
+  const nodeById = new Map<string, ExecutableWorkflowNode>();
   for (const node of nodes) {
     if (nodeById.has(node.id)) {
       return invalid({ code: 'DUPLICATE_NODE_ID', message: 'Node IDs must be unique.', nodeId: node.id });
@@ -51,7 +52,7 @@ export function validateExecutionGraph(graph: unknown): GraphValidation {
 
   const edgeIds = new Set<string>();
   const hasPredecessor = new Set<string>();
-  const successorById = new Map<string, ConfiguredWorkflowNode>();
+  const successorById = new Map<string, ExecutableWorkflowNode>();
   for (const edge of edges) {
     const edgeId = edge.id;
     if (edgeIds.has(edgeId)) {

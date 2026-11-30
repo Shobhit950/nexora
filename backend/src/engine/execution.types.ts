@@ -1,9 +1,11 @@
 import type { WorkflowJsonValue } from '../db/workflow.types';
-import type { ConfiguredWorkflowNode } from '../validators/workflow-graph.schema';
+import type { ExecutableWorkflowNode } from '../validators/workflow-graph.schema';
 
 export type ExecutionOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Enable the HTTP Request node for standalone engine runs. */
+  enableHttpRequest?: boolean;
 };
 
 export type GraphIssue = {
@@ -33,7 +35,7 @@ type Timing = {
 
 export type NodeExecutionResult = Timing & {
   nodeId: string;
-  nodeType: ConfiguredWorkflowNode['type'];
+  nodeType: ExecutableWorkflowNode['type'];
   input: WorkflowJsonValue;
 } & (
   | { status: 'success'; output: WorkflowJsonValue }

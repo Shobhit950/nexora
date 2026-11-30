@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { WorkflowEdge } from '../db/workflow.types';
+import { httpRequestConfigSchema } from './http-request.schema';
 
 const graphId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
@@ -40,3 +41,12 @@ const edgeSchema = z.strictObject({
 export const workflowNodesSchema = z.array(nodeSchema).max(100);
 export const workflowEdgesSchema = z.array(edgeSchema).max(200);
 export type ConfiguredWorkflowNode = z.infer<typeof nodeSchema>;
+
+// Standalone execution can opt in before the saved workflow API supports this node.
+const executableNodeSchema = z.discriminatedUnion('type', [
+  ...nodeSchema.options,
+  z.strictObject({ ...nodeFields, type: z.literal('httpRequest'), data: httpRequestConfigSchema }),
+]);
+
+export const executableWorkflowNodesSchema = z.array(executableNodeSchema).max(100);
+export type ExecutableWorkflowNode = z.infer<typeof executableNodeSchema>;

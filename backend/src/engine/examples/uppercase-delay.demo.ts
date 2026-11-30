@@ -1,6 +1,7 @@
 import type { WorkflowEdge, WorkflowJsonValue } from '../../db/workflow.types';
 import type { ConfiguredWorkflowNode } from '../../validators/workflow-graph.schema';
 import { executeWorkflow } from '../execution-engine';
+import type { NodeExecutionResult } from '../execution.types';
 
 const nodes: ConfiguredWorkflowNode[] = [
   { id: 'start', type: 'manualTrigger', position: { x: 0, y: 0 }, data: {} },
@@ -12,10 +13,11 @@ const edges: WorkflowEdge[] = [
   { id: 'uppercase-to-wait', source: 'uppercase', target: 'wait' },
 ];
 const input: WorkflowJsonValue = { text: 'hello nexora' };
-const labels: Record<ConfiguredWorkflowNode['type'], string> = {
+const labels: Record<NodeExecutionResult['nodeType'], string> = {
   manualTrigger: 'Manual Trigger',
   transform: 'Transform (uppercase)',
   delay: 'Delay (1000 ms)',
+  httpRequest: 'HTTP Request',
 };
 
 async function main() {

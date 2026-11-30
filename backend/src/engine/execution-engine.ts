@@ -1,11 +1,13 @@
 import { performance } from 'node:perf_hooks';
 import type { WorkflowJsonValue } from '../db/workflow.types';
-import type { ConfiguredWorkflowNode } from '../validators/workflow-graph.schema';
+import type { ExecutableWorkflowNode } from '../validators/workflow-graph.schema';
 import type { ExecutionError, ExecutionOptions, ExecutionResult, NodeExecutionResult } from './execution.types';
 import { executeDelay } from './executors/delay.executor';
+import { executeHttpRequest } from './executors/http-request.executor';
 import { executeManualTrigger } from './executors/manual-trigger.executor';
 import { executeTransform, InvalidTransformInputError } from './executors/transform.executor';
 import { validateExecutionGraph } from './graph-validator';
+import { HttpRequestError } from './http/http-request.error';
 
 const timeoutReason = Symbol('execution timeout');
 const maxTimeoutMs = 2_147_483_647;
@@ -44,7 +46,7 @@ function parseInput(input: unknown): WorkflowJsonValue | undefined {
   }
 }
 
-function executeNode(node: ConfiguredWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal) {
+function executeNode(node: ExecutableWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal, deadline: number | undefined) {
   switch (node.type) {
     case 'manualTrigger':
       return executeManualTrigger(input);
@@ -52,19 +54,22 @@ function executeNode(node: ConfiguredWorkflowNode, input: WorkflowJsonValue, sig
       return executeTransform(input, node.data.operation);
     case 'delay':
       return executeDelay(input, node.data.durationMs, signal);
+    case 'httpRequest':
+      return executeHttpRequest(input, node.data, signal, deadline);
   }
 }
 
 async function runNode(
-  node: ConfiguredWorkflowNode,
+  node: ExecutableWorkflowNode,
   input: WorkflowJsonValue,
   signal: AbortSignal,
+  deadline: number | undefined,
   cancellationError: () => ExecutionError | undefined,
 ): Promise<NodeExecutionResult> {
   const finish = startTiming();
   const details = { nodeId: node.id, nodeType: node.type, input };
   try {
-    const output: WorkflowJsonValue = await executeNode(node, input, signal);
+    const output: WorkflowJsonValue = await executeNode(node, input, signal, deadline);
     const error = cancellationError();
     return error
       ? { ...details, status: 'cancelled', error, ...finish() }
@@ -73,7 +78,8 @@ async function runNode(
     const cancelled = cancellationError();
     const error: ExecutionError = cancelled ?? (cause instanceof InvalidTransformInputError
       ? { code: 'INVALID_TRANSFORM_INPUT', message: cause.message }
-      : { code: 'NODE_EXECUTION_FAILED', message: 'The node could not complete execution.' });
+      : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError
+        ? cause.message : 'The node could not complete execution.' });
     return { ...details, status: cancelled ? 'cancelled' : 'failed', error, ...finish() };
   }
 }
@@ -82,7 +88,7 @@ async function runNode(
 export async function executeWorkflow(
   graph: unknown,
   initialInput: unknown = null,
-  { signal: externalSignal, timeoutMs }: ExecutionOptions = {},
+  { signal: externalSignal, timeoutMs, enableHttpRequest }: ExecutionOptions = {},
 ): Promise<ExecutionResult> {
   const started = performance.now();
   const finish = startTiming(started);
@@ -115,7 +121,7 @@ export async function executeWorkflow(
     const beforeValidation = cancellationError();
     if (beforeValidation) return stop('cancelled', beforeValidation);
 
-    const validation = validateExecutionGraph(graph);
+    const validation = validateExecutionGraph(graph, enableHttpRequest);
     if (!validation.valid) {
       return stop('failed', { code: 'INVALID_GRAPH', message: 'Workflow graph is invalid.', issues: validation.issues });
     }
@@ -129,7 +135,7 @@ export async function executeWorkflow(
       const beforeNode = cancellationError();
       if (beforeNode) return stop('cancelled', beforeNode);
 
-      const result = await runNode(node, input, signal, cancellationError);
+      const result = await runNode(node, input, signal, deadline, cancellationError);
       nodes.push(result);
       if (result.status !== 'success') return stop(result.status, result.error);
       input = result.output;
