@@ -365,9 +365,9 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
           {!compact && <InspectorResize width={inspectorWidth} onChange={setInspectorWidth} />}
           <InspectorTabs tab={tab} onChange={next => { setInspectTarget(null); setTab(next); }}
             settings={<NodeInspector graph={graph} onConnect={connect} onRemove={removeSelection} onFinishEdit={finishEdit}
-              onUpdate={updated => changeGraph(current => ({
+              onUpdate={(updated, group) => changeGraph(current => ({
                 ...current, nodes: current.nodes.map(node => node.id === updated.id ? { ...updated, position: node.position } : node),
-              }), updated.type === 'delay' ? { group: 'duration-' + updated.id } : {})} />}
+              }), { group: updated.type === 'delay' ? 'duration-' + updated.id : group })} />}
             results={<WorkflowExecutionInspector state={execution} workflowName={workflow.name} graphChanged={graphChanged}
               unexecuted={report && !graphChanged ? Math.max(0, graph.nodes.length - report.nodes.length) : 0}
               inspectTarget={inspectTarget} active={inspectorOpen && tab === 'results'} />} />

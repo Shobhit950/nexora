@@ -67,7 +67,10 @@ async function runNode(
   cancellationError: () => ExecutionError | undefined,
 ): Promise<NodeExecutionResult> {
   const finish = startTiming();
-  const details = { nodeId: node.id, nodeType: node.type, input };
+  const details = {
+    nodeId: node.id, nodeType: node.type, input,
+    ...(node.type === 'httpRequest' && { httpRequest: { method: node.data.method, url: node.data.url } }),
+  };
   try {
     const output: WorkflowJsonValue = await executeNode(node, input, signal, deadline);
     const error = cancellationError();

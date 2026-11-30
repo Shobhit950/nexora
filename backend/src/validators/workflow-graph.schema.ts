@@ -42,7 +42,7 @@ export const workflowNodesSchema = z.array(nodeSchema).max(100);
 export const workflowEdgesSchema = z.array(edgeSchema).max(200);
 export type ConfiguredWorkflowNode = z.infer<typeof nodeSchema>;
 
-// Standalone execution can opt in before the saved workflow API supports this node.
+// Saved workflows accept this allowlist. The engine still requires an explicit HTTP opt-in.
 const executableNodeSchema = z.discriminatedUnion('type', [
   ...nodeSchema.options,
   z.strictObject({ ...nodeFields, type: z.literal('httpRequest'), data: httpRequestConfigSchema }),

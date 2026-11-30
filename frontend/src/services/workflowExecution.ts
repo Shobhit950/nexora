@@ -1,6 +1,6 @@
 import { isAxiosError } from 'axios';
 import { api } from '../auth/api';
-import type { WorkflowNode } from './workflowApi';
+import type { HttpRequestConfig, WorkflowNode } from './workflowApi';
 
 export type WorkflowJson = null | boolean | number | string | WorkflowJson[] | { [key: string]: WorkflowJson };
 export type RunStatus = 'success' | 'failed' | 'cancelled';
@@ -9,11 +9,22 @@ type GraphIssue = { code: string; message: string; path?: string[]; nodeId?: str
 export type RunError = { code: string; message: string; issues?: GraphIssue[] };
 type Timing = { startedAt: string; finishedAt: string; durationMs: number };
 
-export type RunNodeResult = Timing & { nodeId: string; nodeType: WorkflowNode['type']; input: WorkflowJson } & (
+export type RunNodeResult = Timing & {
+  nodeId: string;
+  nodeType: WorkflowNode['type'];
+  input: WorkflowJson;
+  httpRequest?: Pick<HttpRequestConfig, 'method' | 'url'>;
+} & (
   { status: 'success'; output: WorkflowJson } | { status: 'failed' | 'cancelled'; error: RunError }
 );
 
-export type WorkflowRunReport = Timing & { workflowId: string; workflowName: string; nodes: RunNodeResult[] } & (
+export type WorkflowRunReport = Timing & {
+  workflowId: string;
+  workflowName: string;
+  nodes: RunNodeResult[];
+  executionId?: string;
+  historyError?: string;
+} & (
   { status: 'success'; output: WorkflowJson } | { status: 'failed' | 'cancelled'; output: null; error: RunError }
 );
 

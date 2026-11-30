@@ -56,7 +56,7 @@ export async function copyRunJson(text: string, trigger: HTMLButtonElement): Pro
   }
 }
 
-function inputProblem(value: WorkflowJson, depth = 0): string | undefined {
+export function workflowJsonProblem(value: WorkflowJson, depth = 0): string | undefined {
   if (depth > 24) return 'JSON input can be nested up to 24 levels.';
   if (typeof value === 'number' && !Number.isFinite(value)) return 'Use finite JSON numbers.';
   if (value === null || typeof value !== 'object') return;
@@ -65,7 +65,7 @@ function inputProblem(value: WorkflowJson, depth = 0): string | undefined {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       return 'Remove reserved property names (__proto__, constructor, or prototype).';
     }
-    const problem = inputProblem(field, depth + 1);
+    const problem = workflowJsonProblem(field, depth + 1);
     if (problem) return problem;
   }
 }
@@ -78,7 +78,7 @@ export function parseRunInput(source: string): { input: WorkflowJson } | { error
   } catch {
     return { error: 'Enter valid JSON. Use double quotes around keys and strings, and remove trailing commas.' };
   }
-  const problem = inputProblem(input);
+  const problem = workflowJsonProblem(input);
   if (problem) return { error: problem };
   if (new TextEncoder().encode(JSON.stringify({ input })).length > 16 * 1024) {
     return { error: 'The JSON input and its request wrapper must fit within 16 KB.' };

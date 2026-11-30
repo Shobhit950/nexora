@@ -5,8 +5,8 @@ config({ path: resolve(__dirname, '../../.env'), quiet: true });
 
 export const databaseUrl = process.env.DATABASE_URL;
 export const jwtAccessSecret = process.env.JWT_ACCESS_SECRET;
-
 export const isProduction = process.env.NODE_ENV === 'production';
+export const enableHttpRequest = (process.env.ENABLE_HTTP_REQUEST ?? (isProduction ? 'false' : 'true')) === 'true';
 export const frontendOrigin = process.env.FRONTEND_ORIGIN ?? (
   isProduction ? undefined : 'http://localhost:5173'
 );

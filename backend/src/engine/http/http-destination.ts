@@ -59,18 +59,24 @@ async function resolveAddresses(hostname: string, signal: AbortSignal) {
 const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const blockedSuffix = /(?:^|\.)(?:localhost|localdomain|local|internal|lan|home\.arpa|invalid|test|onion)$/;
 
-export async function resolvePublicDestination(url: URL, signal: AbortSignal): Promise<Destination> {
+/** Check literal addresses and hostname syntax without doing any DNS or network I/O. */
+export function getPublicHttpHost(url: URL) {
   const hostname = url.hostname.replace(/^\[|\]$|\.$/g, '');
   const family = isIP(hostname);
   if (family === 4 || family === 6) {
-    if (!isPublicAddress(hostname, family)) throw new HttpRequestError('DESTINATION');
-    return { address: hostname, family, hostname };
+    return isPublicAddress(hostname, family) ? { hostname, family } : undefined;
   }
 
   if (hostname.length > 253 || !hostname.includes('.') || blockedSuffix.test(hostname)
-    || !hostname.split('.').every(label => dnsLabel.test(label))) {
-    throw new HttpRequestError('DESTINATION');
-  }
+    || !hostname.split('.').every(label => dnsLabel.test(label))) return undefined;
+  return { hostname, family };
+}
+
+export async function resolvePublicDestination(url: URL, signal: AbortSignal): Promise<Destination> {
+  const host = getPublicHttpHost(url);
+  if (!host) throw new HttpRequestError('DESTINATION');
+  const { hostname, family } = host;
+  if (family === 4 || family === 6) return { address: hostname, family, hostname };
 
   const addresses = await resolveAddresses(hostname, signal);
   const selected = addresses[0];

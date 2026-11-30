@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { workflowStatus } from '../db/schema';
 import type { WorkflowEdge, WorkflowNode } from '../db/workflow.types';
-import { workflowEdgesSchema, workflowNodesSchema } from './workflow-graph.schema';
+import { getPublicHttpHost } from '../engine/http/http-destination';
+import { executableWorkflowNodesSchema, workflowEdgesSchema } from './workflow-graph.schema';
 
 const name = z.string().trim().min(1).max(120).refine(value => !value.includes('\0'));
 const description = z.string().trim().max(2_000).refine(value => !value.includes('\0'));
@@ -23,7 +24,7 @@ export const listWorkflowsSchema = z.strictObject({
 export const updateWorkflowSchema = z.strictObject({
   name: name.optional(),
   description: description.nullable().optional(),
-  nodes: workflowNodesSchema.optional(),
+  nodes: executableWorkflowNodesSchema.optional(),
   edges: workflowEdgesSchema.optional(),
 }).refine(patch => Object.keys(patch).length > 0, 'Supply at least one workflow field.');
 
@@ -40,5 +41,10 @@ export function workflowGraphError(nodes: WorkflowNode[], edges: WorkflowEdge[])
 
   if (edges.some(edge => !nodeIds.has(edge.source) || !nodeIds.has(edge.target))) {
     return 'Every edge must connect two existing nodes.';
+  }
+  for (const node of nodes) {
+    if (node.type !== 'httpRequest') continue;
+    const url = typeof node.data.url === 'string' ? URL.parse(node.data.url) : null;
+    if (!url || !getPublicHttpHost(url)) return 'HTTP Request requires a public destination. Local and private hosts are blocked.';
   }
 }

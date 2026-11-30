@@ -107,7 +107,9 @@ function highlightJson(text: string): ReactNode {
   return content;
 }
 
-function Output({ label, value, allowCopy = false }: { label: string; value: WorkflowJson; allowCopy?: boolean }) {
+function Output({ label, value, allowCopy = false, copyLabel = 'Copy JSON' }: {
+  label: string; value: WorkflowJson; allowCopy?: boolean; copyLabel?: string;
+}) {
   const [feedback, setFeedback] = useState<'copied' | 'failed'>();
   const text = JSON.stringify(value, null, 2);
 
@@ -118,12 +120,38 @@ function Output({ label, value, allowCopy = false }: { label: string; value: Wor
         {allowCopy && <button className="editor-button editor-run-copy" type="button" data-copied={feedback === 'copied'}
           onClick={event => { void copyRunJson(text, event.currentTarget).then(ok => setFeedback(ok ? 'copied' : 'failed')); }}>
           {feedback === 'copied' ? <Check size={14} aria-hidden="true" /> : <Clipboard size={14} aria-hidden="true" />}
-          {feedback === 'copied' ? 'Copied!' : 'Copy JSON'}
+          {feedback === 'copied' ? 'Copied!' : copyLabel}
         </button>}
       </div>
       <pre tabIndex={0} aria-label={label}><code>{highlightJson(text)}</code></pre>
       {allowCopy && <p role="status">{feedback === 'copied' ? <span className="sr-only">{label} copied.</span>
         : feedback === 'failed' ? 'Clipboard access failed. Select the JSON and copy it manually.' : null}</p>}
+    </div>
+  );
+}
+
+function httpResponse(output: WorkflowJson) {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return;
+  const response = output.http;
+  if (!response || typeof response !== 'object' || Array.isArray(response)
+      || typeof response.status !== 'number' || typeof response.ok !== 'boolean' || !Object.hasOwn(response, 'body')) return;
+  return { status: response.status, ok: response.ok, headers: response.headers, body: response.body };
+}
+
+function HttpResult({ node }: { node: RunNodeResult }) {
+  const response = node.status === 'success' ? httpResponse(node.output) : undefined;
+  const headers = response?.headers;
+  return (
+    <div className="editor-http-result">
+      {node.httpRequest && <p><strong>{node.httpRequest.method}</strong> <code>{node.httpRequest.url}</code></p>}
+      {response && <>
+        <p className="editor-http-outcome" data-ok={response.ok}>
+          <strong>HTTP {response.status}</strong> · {response.ok ? 'Successful response' : 'Error response'}
+        </p>
+        {headers !== null && typeof headers === 'object' && !Array.isArray(headers) && Object.keys(headers).length > 0
+          && <Output label="Response headers" value={headers} />}
+        <Output label="Response body" value={response.body} allowCopy copyLabel="Copy response JSON" />
+      </>}
     </div>
   );
 }
@@ -140,6 +168,7 @@ function NodeResult({ node, id }: { node: RunNodeResult; id: string }) {
         </summary>
         {expanded && <div className="editor-run-step-body">
           <p className="editor-run-node-id">Node ID <code>{node.nodeId}</code></p>
+          {node.nodeType === 'httpRequest' && <HttpResult node={node} />}
           <details className="editor-run-data"><summary>Input JSON</summary><Output label="Node input" value={node.input} /></details>
           {node.status === 'success'
             ? <details className="editor-run-data"><summary>Output JSON</summary><Output label="Node output" value={node.output} allowCopy /></details>
@@ -195,6 +224,7 @@ export function WorkflowExecutionInspector({ state, workflowName, graphChanged, 
             <div><dt>Finished</dt><dd><time dateTime={report.finishedAt} title={runTime(report.finishedAt)}>{shortRunTime(report.finishedAt)}</time></dd></div>
           </dl>
           {report.status !== 'success' && <ErrorDetails error={report.error} />}
+          {report.historyError && <p className="editor-run-warning">{report.historyError}</p>}
           <Output label="Final output" value={report.output} allowCopy />
           <section aria-labelledby={id + '-nodes'} className="editor-run-steps">
             <h3 id={id + '-nodes'}>Node results <span>{report.nodes.length} attempted</span></h3>

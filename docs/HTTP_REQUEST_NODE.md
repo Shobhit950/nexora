@@ -1,6 +1,8 @@
 # HTTP Request node
 
-Phase 5A Part 1 adds an HTTP Request executor to Nexora's standalone backend engine. Use a manual trigger to call a public HTTP endpoint with GET or POST, then pass its response to the next node. Enable the node through the trusted engine option `enableHttpRequest: true`. The saved workflow and Run Workflow API continue to use the existing node allowlist.
+Use **HTTP Request** in a saved Nexora workflow to call a public HTTP or HTTPS endpoint with GET or POST and pass the response to the next node. The workflow editor supports the same linear graph rules as the authenticated Run Workflow API.
+
+Saved graphs accept `httpRequest` nodes through the existing graph validator. The application enables execution through the backend environment setting `ENABLE_HTTP_REQUEST`. It defaults to enabled in development and disabled when `NODE_ENV=production`. Set `ENABLE_HTTP_REQUEST=true` in the production server environment after verifying outbound network policies. Standalone engine calls still require the trusted `enableHttpRequest: true` engine option. The Run Workflow request body accepts only `input`.
 
 ## Configuration
 
@@ -12,7 +14,7 @@ Phase 5A Part 1 adds an HTTP Request executor to Nexora's standalone backend eng
 | `requestBody` | Optional for `POST`. A JSON value up to 16 KiB when serialized to UTF-8. Omit the field for an empty request, or set it to `null` to send JSON null. The executor supplies `Content-Type: application/json` and `Content-Length` when a body is present. |
 | `timeoutMs` | Optional. Whole number from 1 to 5,000 milliseconds. Defaults to 3,000 milliseconds. |
 
-Configuration fields are literal. Use public endpoints that need no credentials and keep secrets out of URLs, header values, and request bodies. Runtime interpolation, credential storage, and OAuth are outside this phase.
+Configuration fields are literal. Only use public endpoints that accept unauthenticated requests. The schema rejects unrecognized fields, authentication headers, common credential-named JSON fields, and recognizable token or private-key formats. Free-form text and URL path segments can still contain secrets that automated checks cannot recognize. Keep secrets out of all request fields. Runtime interpolation and credential management are outside this phase.
 
 ## Workflow data
 
@@ -43,11 +45,11 @@ A downstream executor reads the previous node's output directly, for example `in
 
 ## Destination and transport security
 
-- The executor validates the canonical URL host and blocks local names, loopback, private and link-local ranges, metadata endpoints, special-purpose networks, and IPv6 translation ranges. It checks every returned A and AAAA address and fails the entire request if any answer is blocked or a DNS query fails unexpectedly. The range policy is based on the [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry) and [IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry).
+- Saving rejects blocked literal addresses and local hostnames without making a network request. The executor repeats those checks, validates every returned A and AAAA address, and fails closed on blocked answers or unexpected DNS failures. The policy excludes loopback, private, link-local, metadata, special-purpose, and IPv6 translation ranges. It uses the [IANA IPv4 registry](https://www.iana.org/assignments/iana-ipv4-special-registry) and [IANA IPv6 registry](https://www.iana.org/assignments/iana-ipv6-special-registry).
 - A native Node HTTP or HTTPS agent connects directly to one validated IP literal. The original hostname supplies the HTTP `Host` header, TLS server name, and certificate identity checks. The TLS connection requires certificate validation and TLS 1.2 or later. The executor uses a fresh connection, rejects redirects, and ignores environment proxy settings. [Node.js HTTPS](https://nodejs.org/api/https.html) · [Node.js TLS](https://nodejs.org/api/tls.html)
 - Authentication, cookies, forwarding, and connection-control request headers are outside the allowlist. Responses are capped at 8 KiB of headers and 64 KiB of body bytes, enforced as the body streams in. Binary bodies and compressed responses are unsupported. The executor does not log configuration or payloads.
 
-Plain HTTP sends data without encryption. Public IP classification also cannot establish whether a deployment routes a given public prefix to internal infrastructure. Before enabling saved workflows, validate the production network path and enforce outbound restrictions at the deployment boundary. Treat remote response bodies as untrusted data when rendering or persisting results.
+Plain HTTP sends data without encryption. Public IP classification also cannot establish whether a deployment routes a given public prefix to internal infrastructure. Verify the production network path and enforce outbound restrictions at the deployment boundary before enabling execution. The current-run inspector renders remote bodies as text. Execution history stores only redacted input and output markers and safe errors.
 
 ## Examples and office testing
 
@@ -75,6 +77,25 @@ For a standalone POST example, use a graph with one `manualTrigger` and one `htt
 }
 ```
 
-## Phase 5A Part 2
+## Run from the editor or API
 
-Add the frontend node and configuration editor, deliberately enable the node in saved workflow validation and the Run Workflow API, and verify create, save, reload, run, cancellation, and execution history using PostgreSQL. Verify the production egress policy and decide which response metadata belongs in history before enabling the node for users.
+1. Connect **Manual Trigger → HTTP Request → Transform**. For the HTTP node, choose **GET** and enter `https://jsonplaceholder.typicode.com/todos/1`. Set Transform to **Uppercase**.
+2. Save and reload. Confirm the HTTP settings are retained. Choose **Run Workflow** with `{"text":"hello"}`.
+3. In **Execution Results**, expand the HTTP step to see the request method and URL, duration, response status, allowed response headers, and response body. **Copy response JSON** copies the body. A valid upstream error response is marked in the HTTP details while the workflow can continue.
+4. Open **Executions** and select the saved run. The HTTP step shows its status, timing, and redaction markers. **Dashboard** includes the completed run in the selected period.
+5. For a public POST test, set the URL to `https://postman-echo.com/post` and use a body such as `{"title":"Disposable Nexora test"}`. Public test services can time out or return an error response.
+
+To save via the API, send a Bearer token with `PATCH /api/workflows/:id`. This example uses two nodes.
+
+```json
+{
+  "nodes": [
+    { "id": "start", "type": "manualTrigger", "position": { "x": 0, "y": 0 }, "data": {} },
+    { "id": "request", "type": "httpRequest", "position": { "x": 260, "y": 0 },
+      "data": { "method": "GET", "url": "https://jsonplaceholder.typicode.com/todos/1", "timeoutMs": 3000 } }
+  ],
+  "edges": [{ "id": "start-request", "source": "start", "target": "request" }]
+}
+```
+
+Then send `POST /api/workflows/:id/run` with `{"input":{"text":"hello"}}`. A successful response includes `executionId`, timing, ordered node reports, and the final output in the shape shown above. The HTTP step includes `httpRequest: { method, url }` for the current-run inspector. Later HTTP nodes replace the reserved `http` field.

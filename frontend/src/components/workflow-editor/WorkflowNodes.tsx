@@ -1,10 +1,10 @@
 ﻿import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { CaseSensitive, Check, CircleAlert, CircleMinus, Timer, Zap } from 'lucide-react';
+import { CaseSensitive, Check, CircleAlert, CircleMinus, Globe, Timer, Zap } from 'lucide-react';
 import { memo, useContext } from 'react';
 import { CanvasExecutionContext, runStatusLabel } from './executionPresentation';
 import { nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
 
-const icons = { manualTrigger: Zap, transform: CaseSensitive, delay: Timer };
+const icons = { manualTrigger: Zap, transform: CaseSensitive, delay: Timer, httpRequest: Globe };
 const number = new Intl.NumberFormat();
 const statusIcons = { success: Check, failed: CircleAlert, cancelled: CircleMinus };
 
@@ -22,6 +22,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
   const duration = type === 'delay' ? parseDuration(data.durationMs) : null;
   const detail = type === 'manualTrigger' ? description
     : type === 'transform' ? 'Operation: ' + data.operation
+      : type === 'httpRequest' ? data.method + ' · ' + (data.url.trim().replace(/^https?:\/\//i, '') || 'Set a URL')
       : duration === null ? 'Set a valid duration' : number.format(duration) + ' ms';
 
   return (
@@ -30,7 +31,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
       <Handle type="target" position={Position.Left} isConnectable={isConnectable && type !== 'manualTrigger'}
         className={type === 'manualTrigger' ? 'editor-legacy-handle' : undefined} aria-label={label + ' input'} />
       <WorkflowNodeIcon kind={type} />
-      <div className="editor-node-label"><strong>{label}</strong><span>{detail}</span></div>
+      <div className="editor-node-label"><strong>{label}</strong><span title={type === 'httpRequest' ? detail : undefined}>{detail}</span></div>
       {status && StatusIcon && <button type="button" className="editor-node-run-status nodrag nopan"
         aria-label={label + ' ' + runStatusLabel[status].toLowerCase() + '. Inspect result'}
         onClick={event => { event.stopPropagation(); execution?.inspect(id); }}>

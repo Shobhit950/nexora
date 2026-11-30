@@ -1,13 +1,14 @@
 ﻿import { ArrowRight, CircleDot, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Dropdown } from '../Dropdown';
+import { HttpRequestSettings } from './HttpRequestSettings';
 import {
   isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration,
   type ConnectionEndpoints, type EditorGraph, type EditorNode, type NodeKind,
 } from './graph';
 import { WorkflowNodeIcon } from './WorkflowNodes';
 
-const kinds = ['manualTrigger', 'transform', 'delay'] as const;
+const kinds = ['manualTrigger', 'transform', 'delay', 'httpRequest'] as const;
 const operationLabels = { trim: 'Trim whitespace', uppercase: 'Uppercase', lowercase: 'Lowercase' };
 const operationOptions = operations.map(value => ({ value, label: operationLabels[value] }));
 
@@ -68,7 +69,7 @@ function Connections({ node, graph, onConnect }: {
 export function NodeInspector({ graph, onUpdate, onConnect, onRemove, onFinishEdit }: {
   graph: EditorGraph;
   onFinishEdit: () => void;
-  onUpdate: (node: EditorNode) => void;
+  onUpdate: (node: EditorNode, group?: string) => void;
   onConnect: (connection: ConnectionEndpoints) => void;
   onRemove: () => void;
 }) {
@@ -110,6 +111,8 @@ export function NodeInspector({ graph, onUpdate, onConnect, onRemove, onFinishEd
             </p>
           </div>
         )}
+        {node.type === 'httpRequest' && <HttpRequestSettings key={'http-settings-' + node.id} draft={node.data} onFinishEdit={onFinishEdit}
+          onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
         <Connections key={node.id} node={node} graph={graph} onConnect={onConnect} />
       </> : edge ? (
         <p className="editor-panel-hint">Connection selected. Use the button below to remove it.</p>

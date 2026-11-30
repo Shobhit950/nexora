@@ -31,6 +31,10 @@
 .editor-canvas .react-flow__minimap-svg { width: min(100px, 23vw); }
 .editor-json-key { color: #d8b8ff; }
 .editor-json-string { color: #ade5ca; }
+.editor-http-result { display: grid; gap: 8px; min-width: 0; font-size: .8rem; }
+.editor-http-result code { color: #d6c3f2; overflow-wrap: anywhere; }
+.editor-http-outcome[data-ok="true"] { color: #a1e2ca; }
+.editor-http-outcome[data-ok="false"] { color: #f0bc84; }
 .editor-json-number { color: #f6cd9d; }
 .editor-json-literal { color: #a8dffc; }
 .editor-run-copy[data-copied="true"] { color: #a6e8c6; border-color: #588974; }

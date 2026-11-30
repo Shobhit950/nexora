@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
 import { EventEmitter, once } from 'node:events';
+import { Agent as HttpsAgent } from 'node:https';
+import { Duplex } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
 import * as historyMapper from '../db/execution-history.mapper';
 import type { ExecutionAnalyticsResponse, ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
-import { executions, users } from '../db/schema';
+import { executions, users, workflows } from '../db/schema';
+import type { WorkflowConfiguration } from '../db/workflow.types';
 import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
-import { executionGraph, json, startTestServer } from './workflow-run.fixtures';
+import { executionGraph, httpExecutionGraph, json, startTestServer } from './workflow-run.fixtures';
 
 function refreshCookie(response: Response) {
   const entry = response.headers.getSetCookie().find(cookie => cookie.startsWith('nexora_refresh='));
@@ -337,6 +341,99 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
     assert.deepEqual((await analytics('?period=90d', otherAuth)).metrics, {
       total: 1, successful: 1, failed: 0, cancelled: 0, successRate: 1, averageDurationMs: 999,
     });
+  });
+  await t.test('saved HTTP workflows use the existing executor and persist only redacted history', async sub => {
+    const apiPath = '/workflows';
+    const createdHttp = await api(apiPath, { method: 'POST', ...json({ name: 'HTTP Request integration' }, owner.token) });
+    assert.equal(createdHttp.status, 201);
+    const { id: httpId } = await createdHttp.json() as { id: string };
+    const httpPath = `${apiPath}/${httpId}`;
+    const config = {
+      method: 'POST', url: 'https://example.com/items', headers: { Accept: 'application/json' },
+      requestBody: { title: 'Safe fixture' }, timeoutMs: 3000,
+    };
+
+    async function saveGraph(data: WorkflowConfiguration) {
+      return api(httpPath, { method: 'PATCH', ...json(httpExecutionGraph(data), owner.token) });
+    }
+    assert.equal((await saveGraph({ ...config, method: 'DELETE' })).status, 400);
+    assert.equal((await saveGraph({ ...config, url: config.url + '?page=1' })).status, 400);
+    assert.equal((await saveGraph({ ...config, headers: { ...config.headers, Authorization: 'fixture' } })).status, 400);
+    assert.equal((await saveGraph({ ...config, requestBody: { ...config.requestBody, password: 'fixture' } })).status, 400);
+    const savedHttp = await saveGraph(config);
+    assert.equal(savedHttp.status, 200);
+    const persisted = await api(httpPath, { headers: auth });
+    assert.equal(persisted.status, 200);
+    const graph = await persisted.json() as { nodes: { id: string; data: unknown }[] };
+    assert.deepEqual(graph.nodes.find(node => node.id === 'request')?.data, {
+      ...config, headers: { accept: 'application/json' },
+    });
+
+    sub.mock.method(Resolver.prototype, 'resolve4', async () => ['93.184.216.34']);
+    sub.mock.method(Resolver.prototype, 'resolve6', async () => {
+      throw Object.assign(new Error('Fixture has no AAAA record'), { code: 'ENODATA' });
+    });
+    let status = 201;
+    const payload = '{"id":1,"title":"Response fixture"}';
+    const writes: Buffer[] = [];
+    const transport = sub.mock.method(HttpsAgent.prototype, 'createConnection', () => {
+      let responding = false;
+      return new Duplex({
+        read() {},
+        write(chunk: Buffer, _encoding, done) {
+          writes.push(chunk);
+          if (!responding) {
+            responding = true;
+            setImmediate(() => {
+              this.push(`HTTP/1.1 ${status} Fixture\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(payload)}\r\nSet-Cookie: fixture_cookie=value\r\nConnection: close\r\n\r\n${payload}`);
+              this.push(null);
+            });
+          }
+          done();
+        },
+      });
+    });
+    const request = (token?: string) => api(`${httpPath}/run`, { method: 'POST', ...json({ input: { text: 'preserve me' } }, token) });
+    assert.equal((await request()).status, 401);
+    assert.equal((await request(other.token)).status, 404);
+    assert.equal(transport.mock.callCount(), 0);
+    for (status of [201, 404]) {
+      const response = await request(owner.token);
+      assert.equal(response.status, 200);
+      const result = await response.json() as WorkflowRunReport;
+      assert.equal(result.status, 'success');
+      assert.deepEqual(result.output, {
+        text: 'PRESERVE ME',
+        http: { status, ok: status === 201, headers: { 'content-type': 'application/json' }, body: JSON.parse(payload) },
+      });
+      assert.deepEqual(result.nodes[1]?.httpRequest, { method: 'POST', url: config.url });
+      assert.ok(result.executionId);
+      const historical = await details(result.executionId);
+      assert.deepEqual(historical.steps.map(step => [step.nodeType, step.status, step.output]), [
+        ['manualTrigger', 'success', { type: 'object', redacted: true }],
+        ['httpRequest', 'success', { type: 'object', redacted: true }],
+        ['transform', 'success', { type: 'object', redacted: true }],
+      ]);
+      assert.doesNotMatch(JSON.stringify(historical), /Response fixture|fixture_cookie|example\.com|preserve me/i);
+      assert.equal((await api('/executions/' + result.executionId, { headers: otherAuth })).status, 404);
+    }
+    assert.match(Buffer.concat(writes).toString(), /POST \/items HTTP\/1\.1/);
+    assert.match(Buffer.concat(writes).toString(), /"title":"Safe fixture"/);
+
+    for (const url of ['http://127.0.0.1/api/health', 'http://192.168.1.1/', 'http://169.254.169.254/', 'http://[::1]/']) {
+      assert.equal((await saveGraph({ ...config, url })).status, 400);
+      // Verify execution-time enforcement even if a fixture is inserted outside the save API.
+      await db.update(workflows).set(httpExecutionGraph({ ...config, url }))
+        .where(and(eq(workflows.id, httpId), eq(workflows.userId, owner.id)));
+      const blocked = await request(owner.token);
+      assert.equal(blocked.status, 500);
+      const result = await blocked.json() as WorkflowRunReport;
+      assert.ok(result.executionId);
+      assert.equal(result.status, 'failed');
+      assert.deepEqual(result.nodes.map(node => node.status), ['success', 'failed']);
+      assert.ok(result.status === 'failed' && result.error.message === 'The HTTP request destination is blocked.');
+    }
+    assert.equal(transport.mock.callCount(), 2);
   });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);

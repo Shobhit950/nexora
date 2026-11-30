@@ -5,6 +5,23 @@ import { isSafeWorkflowJson } from './workflow-json';
 export const maxHttpRequestBodyBytes = 16 * 1024;
 export const maxHttpTimeoutMs = 5_000;
 const allowedHeaders = new Set(['accept', 'accept-language', 'content-language']);
+const credentialNames = new Set([
+  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'password', 'passwd', 'passphrase',
+  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'apitoken', 'sessiontoken', 'apikey',
+  'secret', 'clientsecret', 'privatekey', 'secretkey', 'credential', 'credentials',
+]);
+
+function looksLikeCredential(value: string): boolean {
+  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
+}
+
+function containsCredential(value: WorkflowJsonValue): boolean {
+  if (typeof value === 'string') return looksLikeCredential(value);
+  if (value === null || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some(containsCredential);
+  return Object.entries(value).some(([key, entry]) =>
+    credentialNames.has(key.toLowerCase().replace(/[^a-z0-9]/g, '')) || containsCredential(entry));
+}
 
 function isSupportedUrl(value: string): boolean {
   if (!/^https?:\/\/[^/]+/i.test(value) || /[\s\p{Cc}\\?#]/u.test(value)) return false;
@@ -45,6 +62,22 @@ export const httpRequestConfigSchema = z.strictObject({
 }).refine(config => config.method === 'POST' || config.requestBody === undefined, {
   path: ['requestBody'],
   message: 'Request bodies are supported only for POST.',
-});
+}).superRefine(({ url, headers, requestBody }, ctx) => {
+  const path = URL.parse(url)?.pathname ?? '';
+  if (path.split('/').some(part => {
+    try { return looksLikeCredential(decodeURIComponent(part)); }
+    catch { return false; }
+  })) ctx.addIssue({ code: 'custom', path: ['url'], message: 'Use a public URL without credentials in the path.' });
+  if (headers && Object.values(headers).some(looksLikeCredential)) {
+    ctx.addIssue({ code: 'custom', path: ['headers'], message: 'Request headers cannot contain credentials.' });
+  }
+  if (requestBody !== undefined && isSafeWorkflowJson(requestBody) && containsCredential(requestBody)) {
+    ctx.addIssue({ code: 'custom', path: ['requestBody'], message: 'Request bodies cannot contain credential fields or values.' });
+  }
+}).transform(({ headers, requestBody, ...config }) => ({
+  ...config,
+  ...(headers !== undefined && { headers }),
+  ...(requestBody !== undefined && { requestBody }),
+}));
 
 export type HttpRequestConfig = z.input<typeof httpRequestConfigSchema>;

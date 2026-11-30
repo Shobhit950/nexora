@@ -1,10 +1,11 @@
 import type { WorkflowJsonValue } from '../db/workflow.types';
+import type { HttpRequestConfig } from '../validators/http-request.schema';
 import type { ExecutableWorkflowNode } from '../validators/workflow-graph.schema';
 
 export type ExecutionOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Enable the HTTP Request node for standalone engine runs. */
+  /** Enable the HTTP Request node for this engine run. */
   enableHttpRequest?: boolean;
 };
 
@@ -37,6 +38,7 @@ export type NodeExecutionResult = Timing & {
   nodeId: string;
   nodeType: ExecutableWorkflowNode['type'];
   input: WorkflowJsonValue;
+  httpRequest?: Pick<HttpRequestConfig, 'method' | 'url'>;
 } & (
   | { status: 'success'; output: WorkflowJsonValue }
   | { status: 'failed' | 'cancelled'; error: ExecutionError }

@@ -1,5 +1,7 @@
 ﻿import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import type { Workflow, WorkflowEdge, WorkflowNode } from '../../services/workflowApi';
+import type { WorkflowJson } from '../../services/workflowExecution';
+import { hydrateHttpRequest, prepareHttpRequest, type HttpRequestDraft } from './httpRequestDraft';
 
 export const MAX_NODES = 100;
 export const MAX_EDGES = 200;
@@ -15,10 +17,12 @@ export const nodeCatalog = {
   manualTrigger: { label: 'Manual Trigger', description: 'Start when triggered manually', color: '#c5a0fc' },
   transform: { label: 'Transform', description: 'Change the format of text', color: '#91ddef' },
   delay: { label: 'Delay', description: 'Wait for a set duration', color: '#f0bc84' },
+  httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
 } satisfies Record<NodeKind, { label: string; description: string; color: string }>;
 
-type DraftNode = Exclude<WorkflowNode, { type: 'delay' }> |
-  (Omit<Extract<WorkflowNode, { type: 'delay' }>, 'data'> & { data: { durationMs: string } });
+type DraftNode = Exclude<WorkflowNode, { type: 'delay' | 'httpRequest' }>
+  | (Omit<Extract<WorkflowNode, { type: 'delay' }>, 'data'> & { data: { durationMs: string } })
+  | (Omit<Extract<WorkflowNode, { type: 'httpRequest' }>, 'data'> & { data: HttpRequestDraft });
 
 export type EditorNode = Node & DraftNode;
 type StoredHandles = Pick<WorkflowEdge, 'sourceHandle' | 'targetHandle'>;
@@ -41,6 +45,7 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
     case 'manualTrigger': return { ...base, type, data: {} };
     case 'transform': return { ...base, type, data: { operation: 'trim' } };
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
+    case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
   }
 }
 
@@ -58,7 +63,7 @@ export function connectionError({ source, target }: ConnectionEndpoints, { nodes
 function endpointError(source: string, target: string, kinds: ReadonlyMap<string, NodeKind>) {
   if (!kinds.has(source) || !kinds.has(target)) return 'Each connection must link two existing nodes.';
   if (source === target) return 'A node cannot connect to itself.';
-  if (kinds.get(target) === 'manualTrigger') return 'Manual Triggers have no input. Connect to a Transform or Delay node.';
+  if (kinds.get(target) === 'manualTrigger') return 'Manual Triggers have no input. Connect to a node with an input port.';
 }
 
 export function isValidConnection(connection: ConnectionEndpoints, graph: EditorGraph) {
@@ -71,6 +76,7 @@ export function hydrateGraph(workflow: Workflow): EditorGraph {
       if (!isNodeKind(node.type)) throw new Error('This workflow contains a node type this editor cannot open.');
       const ariaLabel = nodeCatalog[node.type].label;
       if (node.type === 'delay') return { ...node, ariaLabel, data: { durationMs: String(node.data.durationMs) } };
+      if (node.type === 'httpRequest') return { ...node, ariaLabel, data: hydrateHttpRequest(node.data) };
       return { ...node, ariaLabel };
     }),
     // The editor shows one port per direction. Preserve handle IDs from existing API graphs on save.
@@ -93,6 +99,7 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
         case 'manualTrigger': return { ...base, type, data: {} };
         case 'transform': return { ...base, type, data: { operation: data.operation } };
         case 'delay': return { ...base, type, data: { durationMs: data.durationMs } };
+        case 'httpRequest': return { ...base, type, data };
       }
     }),
     edges: edges.map(({ id, source, target, type, data }): WorkflowEdge => ({
@@ -107,13 +114,27 @@ export function parseDuration(value: string) {
     ? duration : null;
 }
 
+function sortJsonKeys(value: WorkflowJson): WorkflowJson {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortJsonKeys(value[key])]));
+}
+
 export function graphSignature(draft: ReturnType<typeof graphDraft>) {
   const byId = (left: { id: string }, right: { id: string }) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   // Array order and equivalent duration formatting do not change the saved graph.
   return JSON.stringify({
-    nodes: [...draft.nodes].sort(byId).map(node => node.type === 'delay'
-      ? { ...node, data: { durationMs: parseDuration(node.data.durationMs) ?? node.data.durationMs } }
-      : node),
+    nodes: [...draft.nodes].sort(byId).map(node => {
+      if (node.type === 'delay') return { ...node, data: { durationMs: parseDuration(node.data.durationMs) ?? node.data.durationMs } };
+      if (node.type === 'httpRequest') {
+        const config = prepareHttpRequest(node.data).config;
+        if (!config) return node;
+        // PostgreSQL JSONB does not preserve object key order.
+        const { requestBody, ...settings } = config;
+        return { ...node, data: { ...settings, ...(requestBody !== undefined && { requestBody: sortJsonKeys(requestBody) }) } };
+      }
+      return node;
+    }),
     edges: [...draft.edges].sort(byId),
   });
 }
@@ -142,6 +163,10 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
       const durationMs = parseDuration(node.data.durationMs);
       if (durationMs === null) return { error: 'Each Delay node needs a whole number from 1 to 60,000 ms.' };
       nodes.push({ ...node, data: { durationMs } });
+    } else if (node.type === 'httpRequest') {
+      const { config, errors } = prepareHttpRequest(node.data);
+      if (!config) return { error: 'HTTP Request. ' + Object.values(errors).find(Boolean) };
+      nodes.push({ ...node, data: config });
     } else {
       if (node.type === 'transform' && !operations.includes(node.data.operation)) {
         return { error: 'Choose a valid operation for every Transform node.' };

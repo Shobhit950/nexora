@@ -174,6 +174,7 @@
 .editor-node-card, .editor-node-icon { --editor-node-tone: #c5a0fc; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="transform"] { --editor-node-tone: #91ddef; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="delay"] { --editor-node-tone: #f0bc84; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="httpRequest"] { --editor-node-tone: #a4b6ff; }
 .editor-node-card {
   position: relative;
   display: flex;
@@ -201,6 +202,7 @@
 .editor-node-label { display: grid; min-width: 0; gap: 2px; }
 .editor-node-label strong { color: #f7efff; font-size: .86rem; }
 .editor-node-label span { color: #cbbdd7; font-size: .72rem; line-height: 1.2; }
+.editor-node-card[data-kind="httpRequest"] .editor-node-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editor-node-card .react-flow__handle {
   width: 12px;
   height: 12px;
@@ -215,7 +217,7 @@
 .editor-settings-node > div { display: grid; min-width: 0; gap: 2px; }
 .editor-field, .editor-node-connect { display: grid; gap: 5px; margin-top: 14px; min-width: 0; }
 .editor-field > :is(label, span), .editor-node-connect h3 { color: #e8dcf6; font-size: .8rem; font-weight: 720; }
-.editor-field input {
+.editor-field :is(input, textarea) {
   width: 100%;
   min-height: 42px;
   padding: 7px 9px;
@@ -225,7 +227,11 @@
   color: #f3e9fb;
   font-size: .9rem;
 }
-.editor-field input[aria-invalid="true"] { border-color: #f2a6b9; }
+.editor-field :is(input, textarea)[aria-invalid="true"] { border-color: #f2a6b9; }
+.editor-field textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.editor-http-headers { margin-top: 14px; padding: 8px; border: 1px solid #59436e; border-radius: 7px; }
+.editor-http-headers summary { cursor: pointer; color: #e8dcf6; font-size: .8rem; font-weight: 720; }
+.editor-http-headers small { margin-inline-start: 5px; color: var(--dashboard-muted); font-weight: 500; }
 .editor-field-error { color: #ffbaca; font-size: .78rem; }
 .editor-inspector-empty { display: grid; justify-items: start; gap: 7px; padding-block: 20px; color: var(--dashboard-muted); font-size: .8rem; }
 .editor-inspector-empty svg { color: #aa8bd4; }

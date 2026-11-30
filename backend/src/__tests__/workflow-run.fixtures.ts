@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import type { Express } from 'express';
-import type { WorkflowEdge, WorkflowNode } from '../db/workflow.types';
+import type { WorkflowConfiguration, WorkflowEdge, WorkflowNode } from '../db/workflow.types';
 
 export function executionGraph(durationMs = 20) {
   const position = { x: 0, y: 0 };
@@ -14,6 +14,19 @@ export function executionGraph(durationMs = 20) {
     { id: 'first', source: 'start', target: 'uppercase' },
   ];
   return { nodes, edges };
+}
+
+export function httpExecutionGraph(data: WorkflowConfiguration) {
+  const { nodes } = executionGraph();
+  nodes.splice(0, 1, { id: 'request', type: 'httpRequest', position: { x: 260, y: 0 }, data });
+  nodes.find(node => node.id === 'uppercase')!.position.x = 520;
+  return {
+    nodes,
+    edges: [
+      { id: 'start-request', source: 'start', target: 'request' },
+      { id: 'request-transform', source: 'request', target: 'uppercase' },
+    ],
+  };
 }
 
 export async function startTestServer(app: Express) {

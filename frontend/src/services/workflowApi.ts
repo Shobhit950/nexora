@@ -1,5 +1,7 @@
 ﻿import { api } from '../auth/api';
 
+import type { WorkflowJson } from './workflowExecution';
+
 export type WorkflowStatus = 'draft' | 'active' | 'inactive';
 
 export type WorkflowSummary = {
@@ -12,10 +14,21 @@ export type WorkflowSummary = {
   updatedAt: string;
 };
 
+export const httpHeaderNames = ['accept', 'accept-language', 'content-language'] as const;
+export type HttpHeaderName = typeof httpHeaderNames[number];
+export type HttpRequestConfig = {
+  method: 'GET' | 'POST';
+  url: string;
+  headers?: Partial<Record<HttpHeaderName, string>>;
+  requestBody?: WorkflowJson;
+  timeoutMs?: number;
+};
+
 type WorkflowNodeSettings =
   | { type: 'manualTrigger'; data: Record<string, never> }
   | { type: 'transform'; data: { operation: 'trim' | 'uppercase' | 'lowercase' } }
-  | { type: 'delay'; data: { durationMs: number } };
+  | { type: 'delay'; data: { durationMs: number } }
+  | { type: 'httpRequest'; data: HttpRequestConfig };
 
 export type WorkflowNode = WorkflowNodeSettings & {
   id: string;

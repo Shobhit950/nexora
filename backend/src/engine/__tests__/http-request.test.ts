@@ -375,10 +375,29 @@ test('native HTTPS dials the pinned IP and verifies TLS against the logical host
   assert.equal(socketAttempts[0]?.port, 443);
 });
 
-test('HTTP stays disabled for default engine runs and saved workflow validation', async () => {
+test('saved workflows accept HTTP while standalone runs still require opt-in', async () => {
   const definition = graph();
   const result = await executeWorkflow(definition);
   assert.ok(result.status === 'failed' && result.error.code === 'INVALID_GRAPH');
-  assert.equal(updateWorkflowSchema.safeParse(definition).success, false);
+  assert.equal(updateWorkflowSchema.safeParse(definition).success, true);
   assert.deepEqual(dnsQueries, []);
+});
+
+test('saved HTTP configuration rejects credential fields and recognizable credentials', () => {
+  for (const data of [
+    { ...config, url: 'https://example.com/Bearer%20test-fixture' },
+    { ...config, headers: { accept: 'Bearer test-fixture' } },
+    { ...config, headers: { authorization: 'fixture' } },
+    { ...config, method: 'POST', requestBody: { nested: [{ 'api-key': 'fixture' }] } },
+    { ...config, method: 'POST', requestBody: { value: 'eyJfixture.fixture.fixture' } },
+    { ...config, apiKey: 'fixture' },
+  ]) {
+    assert.equal(updateWorkflowSchema.safeParse(graph(data as HttpRequestConfig)).success, false);
+  }
+  const allowed = updateWorkflowSchema.parse(graph({
+    method: 'POST', url: 'https://example.com/items', headers: { Accept: 'application/json' }, requestBody: null,
+  }));
+  assert.deepEqual(allowed.nodes?.[1]?.data, {
+    method: 'POST', url: 'https://example.com/items', headers: { accept: 'application/json' }, requestBody: null, timeoutMs: 3000,
+  });
 });

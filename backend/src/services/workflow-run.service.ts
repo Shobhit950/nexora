@@ -1,3 +1,4 @@
+import { enableHttpRequest } from '../config/env';
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import { executeWorkflow } from '../engine/execution-engine';
 import type { ExecutionResult } from '../engine/execution.types';
@@ -26,6 +27,7 @@ export async function runWorkflow(
   const result = await executeWorkflow({ nodes: workflow.nodes, edges: workflow.edges }, input, {
     timeoutMs: executionTimeoutMs,
     signal,
+    enableHttpRequest,
   });
   const report = { workflowId: workflow.id, workflowName: workflow.name, ...result };
   if (result.status === 'failed' && (

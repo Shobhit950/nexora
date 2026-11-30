@@ -3,12 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { after, before, test, type TestContext } from 'node:test';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
-import { executionGraph, json, startTestServer } from './workflow-run.fixtures';
+import { executionGraph, httpExecutionGraph, json, startTestServer } from './workflow-run.fixtures';
 
 // Load the real app and JWT middleware without connecting to PostgreSQL.
 process.env.DATABASE_URL = 'postgresql://unused:unused@127.0.0.1:1/unused';
 process.env.JWT_ACCESS_SECRET = 'test-only-signing-secret-for-the-workflow-run-suite';
 process.env.REFRESH_TOKEN_DAYS = '7';
+process.env.ENABLE_HTTP_REQUEST = 'true';
 const { default: app } = require('../app') as typeof import('../app');
 const { signAccessToken } = require('../services/access-token.service') as typeof import('../services/access-token.service');
 const workflowService = require('../services/workflow.service') as typeof import('../services/workflow.service');
@@ -274,4 +275,18 @@ test('returns a generic history error when PostgreSQL is unavailable', async t =
     assert.deepEqual(await response.json(), { error: 'Unable to retrieve execution history' });
   }
   assert.deepEqual(analytics.mock.calls.map(call => call.arguments), [[ownerId, '7d']]);
+});
+
+test('HTTP run enablement comes from server configuration and still uses saved graph validation', async t => {
+  const config = require('../config/env') as typeof import('../config/env');
+  t.mock.property(config, 'enableHttpRequest', false);
+  const { save } = mockWorkflowRun(t, { ...draft, ...httpExecutionGraph({ method: 'GET', url: 'https://example.com/items' }) });
+  const forbidden = await run(id, json({ input: null, enableHttpRequest: true }, ownerToken));
+  assert.equal(forbidden.status, 400);
+
+  const disabled = await run(id, json({ input: null }, ownerToken));
+  assert.equal(disabled.status, 422);
+  const report = await disabled.json() as WorkflowRunReport;
+  assert.deepEqual(report.nodes, []);
+  assert.equal(save.mock.callCount(), 0);
 });
