@@ -1,27 +1,10 @@
 import { z } from 'zod';
 import type { WorkflowJsonValue } from '../db/workflow.types';
-import { isSafeWorkflowJson } from './workflow-json';
+import { containsCredential, isSafeWorkflowJson, looksLikeCredential } from './workflow-json';
 
 export const maxHttpRequestBodyBytes = 16 * 1024;
 export const maxHttpTimeoutMs = 5_000;
 const allowedHeaders = new Set(['accept', 'accept-language', 'content-language']);
-const credentialNames = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'password', 'passwd', 'passphrase',
-  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'apitoken', 'sessiontoken', 'apikey',
-  'secret', 'clientsecret', 'privatekey', 'secretkey', 'credential', 'credentials',
-]);
-
-function looksLikeCredential(value: string): boolean {
-  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
-}
-
-function containsCredential(value: WorkflowJsonValue): boolean {
-  if (typeof value === 'string') return looksLikeCredential(value);
-  if (value === null || typeof value !== 'object') return false;
-  if (Array.isArray(value)) return value.some(containsCredential);
-  return Object.entries(value).some(([key, entry]) =>
-    credentialNames.has(key.toLowerCase().replace(/[^a-z0-9]/g, '')) || containsCredential(entry));
-}
 
 function isSupportedUrl(value: string): boolean {
   if (!/^https?:\/\/[^/]+/i.test(value) || /[\s\p{Cc}\\?#]/u.test(value)) return false;

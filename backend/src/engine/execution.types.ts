@@ -1,6 +1,8 @@
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import type { HttpRequestConfig } from '../validators/http-request.schema';
-import type { ExecutableWorkflowNode } from '../validators/workflow-graph.schema';
+import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
+
+export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
 
 export type ExecutionOptions = {
   signal?: AbortSignal;
@@ -36,7 +38,7 @@ type Timing = {
 
 export type NodeExecutionResult = Timing & {
   nodeId: string;
-  nodeType: ExecutableWorkflowNode['type'];
+  nodeType: EngineWorkflowNode['type'];
   input: WorkflowJsonValue;
   httpRequest?: Pick<HttpRequestConfig, 'method' | 'url'>;
 } & (

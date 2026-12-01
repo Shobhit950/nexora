@@ -50,3 +50,16 @@ const executableNodeSchema = z.discriminatedUnion('type', [
 
 export const executableWorkflowNodesSchema = z.array(executableNodeSchema).max(100);
 export type ExecutableWorkflowNode = z.infer<typeof executableNodeSchema>;
+
+export const webhookTriggerNodeSchema = z.strictObject({
+  ...nodeFields,
+  type: z.literal('webhookTrigger'),
+  data: z.strictObject({}),
+});
+export type WebhookTriggerNode = z.infer<typeof webhookTriggerNodeSchema>;
+
+// Used only by the isolated webhook runner. The saved-workflow schema above stays separate.
+export const webhookWorkflowNodesSchema = z.array(z.discriminatedUnion('type', [
+  ...nodeSchema.options, webhookTriggerNodeSchema,
+])).max(100);
+export type EngineWorkflowNode = ExecutableWorkflowNode | WebhookTriggerNode;

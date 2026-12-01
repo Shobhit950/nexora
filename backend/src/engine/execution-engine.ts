@@ -1,7 +1,8 @@
 import { performance } from 'node:perf_hooks';
 import type { WorkflowJsonValue } from '../db/workflow.types';
-import type { ExecutableWorkflowNode } from '../validators/workflow-graph.schema';
-import type { ExecutionError, ExecutionOptions, ExecutionResult, NodeExecutionResult } from './execution.types';
+import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
+import { VerifiedWebhookEvent } from '../webhooks/webhook-event';
+import type { ExecutionError, ExecutionOptions, ExecutionResult, ExecutionTrigger, NodeExecutionResult } from './execution.types';
 import { executeDelay } from './executors/delay.executor';
 import { executeHttpRequest } from './executors/http-request.executor';
 import { executeManualTrigger } from './executors/manual-trigger.executor';
@@ -46,10 +47,12 @@ function parseInput(input: unknown): WorkflowJsonValue | undefined {
   }
 }
 
-function executeNode(node: ExecutableWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal, deadline: number | undefined) {
+function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal, deadline: number | undefined) {
   switch (node.type) {
     case 'manualTrigger':
       return executeManualTrigger(input);
+    case 'webhookTrigger':
+      return input;
     case 'transform':
       return executeTransform(input, node.data.operation);
     case 'delay':
@@ -60,7 +63,7 @@ function executeNode(node: ExecutableWorkflowNode, input: WorkflowJsonValue, sig
 }
 
 async function runNode(
-  node: ExecutableWorkflowNode,
+  node: EngineWorkflowNode,
   input: WorkflowJsonValue,
   signal: AbortSignal,
   deadline: number | undefined,
@@ -88,10 +91,23 @@ async function runNode(
 }
 
 /** Run a saved graph or in-memory fixture. The optional input defaults to JSON null. */
-export async function executeWorkflow(
+export function executeWorkflow(graph: unknown, initialInput: unknown = null, options: ExecutionOptions = {}): Promise<ExecutionResult> {
+  return executeGraph(graph, initialInput, options, 'manualTrigger');
+}
+
+/** Offline runner for an event accepted by the webhook verification and delivery store. */
+export async function executeWebhookWorkflow(
+  graph: unknown, event: VerifiedWebhookEvent, signal?: AbortSignal,
+): Promise<ExecutionResult> {
+  const options = { timeoutMs: 5_000, ...(signal && { signal }) };
+  return executeGraph(graph, VerifiedWebhookEvent.executionInput(event), options, 'webhookTrigger');
+}
+
+async function executeGraph(
   graph: unknown,
-  initialInput: unknown = null,
-  { signal: externalSignal, timeoutMs, enableHttpRequest }: ExecutionOptions = {},
+  initialInput: unknown,
+  { signal: externalSignal, timeoutMs, enableHttpRequest }: ExecutionOptions,
+  triggerType: ExecutionTrigger,
 ): Promise<ExecutionResult> {
   const started = performance.now();
   const finish = startTiming(started);
@@ -124,7 +140,7 @@ export async function executeWorkflow(
     const beforeValidation = cancellationError();
     if (beforeValidation) return stop('cancelled', beforeValidation);
 
-    const validation = validateExecutionGraph(graph, enableHttpRequest);
+    const validation = validateExecutionGraph(graph, enableHttpRequest, triggerType);
     if (!validation.valid) {
       return stop('failed', { code: 'INVALID_GRAPH', message: 'Workflow graph is invalid.', issues: validation.issues });
     }
