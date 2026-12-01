@@ -2,13 +2,14 @@
 import { useId, useState } from 'react';
 import { Dropdown } from '../Dropdown';
 import { HttpRequestSettings } from './HttpRequestSettings';
+import { WebhookSettings } from './WebhookSettings';
 import {
   isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration,
   type ConnectionEndpoints, type EditorGraph, type EditorNode, type NodeKind,
 } from './graph';
 import { WorkflowNodeIcon } from './WorkflowNodes';
 
-const kinds = ['manualTrigger', 'transform', 'delay', 'httpRequest'] as const;
+const kinds = ['manualTrigger', 'webhookTrigger', 'transform', 'delay', 'httpRequest'] as const;
 const operationLabels = { trim: 'Trim whitespace', uppercase: 'Uppercase', lowercase: 'Lowercase' };
 const operationOptions = operations.map(value => ({ value, label: operationLabels[value] }));
 
@@ -66,8 +67,10 @@ function Connections({ node, graph, onConnect }: {
   );
 }
 
-export function NodeInspector({ graph, onUpdate, onConnect, onRemove, onFinishEdit }: {
+export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, onRemove, onFinishEdit }: {
   graph: EditorGraph;
+  workflowId: string;
+  dirty: boolean;
   onFinishEdit: () => void;
   onUpdate: (node: EditorNode, group?: string) => void;
   onConnect: (connection: ConnectionEndpoints) => void;
@@ -90,6 +93,7 @@ export function NodeInspector({ graph, onUpdate, onConnect, onRemove, onFinishEd
           <div><strong>{nodeCatalog[node.type].label}</strong><small>Node {graph.nodes.indexOf(node) + 1}</small></div>
         </div>
         {node.type === 'manualTrigger' && <p className="editor-panel-hint">This node marks the starting point for a manually triggered workflow. Connect its output to the next step.</p>}
+        {node.type === 'webhookTrigger' && <WebhookSettings key={'webhook-' + workflowId} workflowId={workflowId} dirty={dirty} />}
         {node.type === 'transform' && (
           <div className="editor-field">
             <span>Operation</span>

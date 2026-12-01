@@ -12,7 +12,7 @@ import {
 } from './graph';
 import { WorkflowNodeCard } from './WorkflowNodes';
 
-const nodeTypes = { manualTrigger: WorkflowNodeCard, transform: WorkflowNodeCard, delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard };
+const nodeTypes = { manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard, delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard };
 const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 17, height: 17, color: '#a984df' } };
 const extent: [[number, number], [number, number]] = [[-MAX_COORDINATE, -MAX_COORDINATE], [MAX_COORDINATE, MAX_COORDINATE]];
 const fitOptions = { padding: .24, maxZoom: 1 };

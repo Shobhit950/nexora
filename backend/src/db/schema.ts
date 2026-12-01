@@ -1,5 +1,5 @@
 import { relations, sql } from 'drizzle-orm';
-import { type AnyPgColumn, check, doublePrecision, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { type AnyPgColumn, boolean, check, doublePrecision, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import type { ExecutionError, ExecutionStatus, NodeExecutionResult } from '../engine/execution.types';
 import type { ExecutionPayloadSummary } from './execution-history.types';
 import type { WorkflowEdge, WorkflowNode } from './workflow.types';
@@ -46,10 +46,56 @@ export const workflows = pgTable('workflows', {
     .notNull(),
 }, (table) => [
   index('workflows_user_updated_at_idx').on(table.userId, table.updatedAt.desc()),
+  uniqueIndex('workflows_id_owner_unique').on(table.id, table.userId),
   index('workflows_status_idx').on(table.status),
   index('workflows_updated_at_idx').on(table.updatedAt.desc()),
   check('workflows_nodes_is_array', sql`jsonb_typeof(${table.nodes}) = 'array'`),
   check('workflows_edges_is_array', sql`jsonb_typeof(${table.edges}) = 'array'`),
+]);
+
+export type WebhookFields = Record<string, 'string' | 'number' | 'boolean' | 'null'>;
+const webhookTime = (name: string) => timestamp(name, { withTimezone: true });
+
+export const webhookRegistrations = pgTable('webhook_registrations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull(),
+  workflowId: uuid('workflow_id').notNull().unique(),
+  enabled: boolean('enabled').default(false).notNull(),
+  eventType: varchar('event_type', { length: 64 }).notNull(),
+  fields: jsonb('fields').$type<WebhookFields>().notNull(),
+  maxBodyBytes: integer('max_body_bytes').notNull(),
+  revision: integer('revision').default(0).notNull(),
+  createdAt: webhookTime('created_at').defaultNow().notNull(),
+  updatedAt: webhookTime('updated_at').defaultNow().notNull(),
+}, t => [
+  foreignKey({ name: 'webhook_registration_workflow_owner_fk', columns: [t.workflowId, t.userId], foreignColumns: [workflows.id, workflows.userId] }).onDelete('cascade'),
+  index('webhook_registrations_owner_idx').on(t.userId),
+  check('webhook_body_limit_check', sql`${t.maxBodyBytes} between 32 and 65536`),
+  check('webhook_fields_object_check', sql`jsonb_typeof(${t.fields}) = 'object'`),
+]);
+
+export const webhookSigningKeys = pgTable('webhook_signing_keys', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  webhookId: uuid('webhook_id').notNull().references(() => webhookRegistrations.id, { onDelete: 'cascade' }),
+  encryptedSecret: text('encrypted_secret').notNull(),
+  activeFrom: webhookTime('active_from').notNull(),
+  verifyUntil: webhookTime('verify_until'),
+  revokedAt: webhookTime('revoked_at'),
+}, t => [index('webhook_signing_keys_registration_idx').on(t.webhookId)]);
+
+export const webhookDeliveryState = pgEnum('webhook_delivery_state', ['claimed', 'rejected', 'success', 'failed', 'cancelled']);
+export const webhookDeliveries = pgTable('webhook_deliveries', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  webhookId: uuid('webhook_id').notNull().references(() => webhookRegistrations.id, { onDelete: 'cascade' }),
+  deliveryId: varchar('delivery_id', { length: 64 }).notNull(),
+  receivedAt: webhookTime('received_at').notNull(),
+  expiresAt: webhookTime('expires_at').notNull(),
+  state: webhookDeliveryState('state').default('claimed').notNull(),
+  executionId: uuid('execution_id').references(() => executions.id, { onDelete: 'set null' }),
+}, t => [
+  uniqueIndex('webhook_deliveries_dedupe_idx').on(t.webhookId, t.deliveryId),
+  index('webhook_deliveries_expiry_idx').on(t.expiresAt),
+  index('webhook_deliveries_execution_idx').on(t.executionId),
 ]);
 
 export const executionStatus = pgEnum('execution_status',

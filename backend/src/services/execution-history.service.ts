@@ -7,7 +7,12 @@ import type { WorkflowJsonValue } from '../db/workflow.types';
 import type { ListExecutionsInput } from '../validators/execution-history.validator';
 import type { WorkflowRunReport } from './workflow-run.service';
 
-export async function saveExecution(userId: string, input: WorkflowJsonValue, report: WorkflowRunReport) {
+export type ExecutionTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function saveExecution(
+  userId: string, input: WorkflowJsonValue, report: WorkflowRunReport,
+  onSaved?: (tx: ExecutionTransaction, id: string) => Promise<void>,
+) {
   const { execution, steps } = prepareExecutionHistory(userId, input, report);
 
   return db.transaction(async tx => {
@@ -23,6 +28,7 @@ export async function saveExecution(userId: string, input: WorkflowJsonValue, re
     if (steps.length > 0) {
       await tx.insert(executionSteps).values(steps.map(step => ({ ...step, executionId: saved.id })));
     }
+    await onSaved?.(tx, saved.id);
     return saved.id;
   });
 }

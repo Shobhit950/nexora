@@ -26,6 +26,7 @@ export type HttpRequestConfig = {
 
 type WorkflowNodeSettings =
   | { type: 'manualTrigger'; data: Record<string, never> }
+  | { type: 'webhookTrigger'; data: Record<string, never> }
   | { type: 'transform'; data: { operation: 'trim' | 'uppercase' | 'lowercase' } }
   | { type: 'delay'; data: { durationMs: number } }
   | { type: 'httpRequest'; data: HttpRequestConfig };

@@ -2,11 +2,11 @@
 
 A webhook is an incoming HTTP event from another application. It starts a Nexora workflow. The HTTP Request node goes in the other direction. It sends a request from a workflow that is already running.
 
-Phase 5B Part 1 provides signature verification, event validation, a delivery store contract, and an isolated engine runner. The public route, webhook registration, and persistent delivery store are pending.
+Phase 5B Part 2 connects verified events to saved workflows and PostgreSQL execution history. Manage each workflow's webhook from its Webhook Trigger settings or the authenticated registration API.
 
 ## Nexora signing protocol
 
-The planned receiver accepts `POST /api/webhooks/:webhookId` with `Content-Type: application/json` and optional `charset=utf-8`. The body must be uncompressed UTF-8 JSON without a byte order mark and at most 65,536 bytes. The sender generates signatures using Nexora's protocol. GitHub, Stripe, and other providers require their own adapters.
+The receiver accepts `POST /api/webhooks/:webhookId` with `Content-Type: application/json` and optional `charset=utf-8`. The body must be uncompressed UTF-8 JSON without a byte order mark and at most 65,536 bytes. The sender generates signatures using Nexora's protocol. GitHub, Stripe, and other providers require their own adapters.
 
 | Header | Value |
 | --- | --- |
@@ -25,7 +25,7 @@ nexora-webhook.v1\n<webhookId>\n<keyId>\n<timestamp>\n<deliveryId>\n<raw body by
 
 To sign, remove the `nxwh_` prefix from the secret token and decode the remaining 43 unpadded base64url characters to 32 key bytes. Compute HMAC-SHA256 with those bytes and the message above. Encode the digest as lowercase hex and prepend `v1=`. Sign the bytes you will transmit. Whitespace, Unicode encoding, and trailing newlines in the JSON body affect the signature.
 
-The receiver validates the header formats and accepts a signed timestamp within 300 seconds of its clock in either direction, including the boundary. Trusted server configuration may set a window from 1 to 900 seconds. The future handler retrieves the key by webhook ID and key ID. The verifier checks the key's lifecycle and compares the digest with Node's `timingSafeEqual` on equal-length buffers. A public handler should use a generic authentication failure response for unknown registrations, unavailable keys, invalid signatures, and rejected timestamps. The detailed error codes are for internal handling and offline tests.
+The receiver accepts signed timestamps within 300 seconds of its clock in either direction, including the boundary. It retrieves the key by the registration and key IDs. The verifier checks the key's lifecycle and compares the digest with Node's `timingSafeEqual`. Unknown or disabled registrations, unavailable keys, invalid signatures, and rejected timestamps share a generic HTTP 401 response.
 
 ## Signing keys
 
@@ -33,7 +33,7 @@ The receiver validates the header formats and accepts a signed timestamp within 
 
 `WebhookSigningKey` models the activation time in Unix seconds. Both signed time and receipt time must be at or after `activeFrom`. During rotation, the old and new keys can overlap. Set the old key's `verifyUntil` to an exclusive receipt cutoff. Setting `revokedAt` invalidates a key for all receipts at or after that time, including previously signed requests.
 
-For production, store the secret in an encrypted server-side table or a secrets manager. HMAC verification needs the original signing key bytes. A one-way hash alone cannot verify a sender's HMAC. Keep secret tokens out of workflow node data, execution reports, and logs. Expose new tokens only through an authorized provisioning flow.
+The application stores each secret in PostgreSQL using AES-256-GCM with a fresh 12-byte nonce and authenticated registration/key IDs. Set `WEBHOOK_ENCRYPTION_KEY` to the canonical base64 encoding of 32 random bytes in the backend environment. Keep this key stable across restarts and backed up securely. Master-key re-encryption and rollover are outside this phase. Create and rotate responses reveal a new sender token once and use `Cache-Control: no-store`.
 
 ## Event input and execution
 
@@ -59,25 +59,50 @@ The event type starts with an ASCII letter, may also contain digits, dots, under
 }
 ```
 
-`receivedAt` comes from the receiver's clock. The signature, signing key, and request headers stay outside the event. Credential detection is a guardrail. Applications must send secret-free event data, since arbitrary strings cannot reliably be identified as secrets. Before public activation, define and enforce approved event data fields for each registration or adapter.
+`receivedAt` comes from the receiver's clock. The signature, signing key, and request headers stay outside the event. Each registration requires one exact event type, a raw body byte limit, and an exact set of required scalar fields. The field types are `string`, `number`, `boolean`, and `null`. Applications must send secret-free event data because arbitrary strings cannot reliably be identified as secrets.
 
-`VerifiedWebhookEvent.accept` verifies the raw body, parses it, and reserves the delivery before issuing an event. `executeWebhookWorkflow` runs an accepted event through one webhook trigger with empty configuration, then follows the existing linear graph rules. It passes the event and data object through unchanged and uses the normal execution report and five-second deadline. Webhook mode currently supports the trigger and the existing delay and text transform nodes. The transform still expects a top-level `text` field, so a later mapping step is needed to transform nested event data. The saved workflow schema and authenticated Run Workflow API continue to accept their existing node set.
+`VerifiedWebhookEvent.accept` verifies the raw body, parses it, applies the registration policy, and reserves the delivery before issuing an event. `executeWebhookWorkflow` runs the saved owner-scoped graph through one webhook trigger with empty configuration and the normal five-second deadline. Webhook mode supports Delay and Transform. Transform still expects a top-level `text` field, so use Delay for this phase’s demo. HTTP Request nodes are disabled in webhook mode. The authenticated Run Workflow API handles Manual Trigger graphs.
 
 ## Replay protection and retries
 
-The signed timestamp limits when an individual signed request can be accepted. A replay inside that window still has a valid HMAC. The delivery store makes a separate atomic claim on the pair of webhook ID and delivery ID, before any execution. The claim expires 24 hours after first acceptance. An authenticated retry within that period receives the existing delivery outcome once a production handler is available. A retry outside the timestamp window must use a fresh signature and timestamp while keeping the delivery ID. Key rotation also keeps the same delivery ID.
+PostgreSQL atomically claims the pair of webhook ID and delivery ID before execution. The claim expires 24 hours after first acceptance and survives backend restarts. For an authenticated retry, reuse the delivery ID and sign the exact request bytes with a fresh timestamp and a usable key.
 
-An in-memory store tests concurrent claims, duplicate delivery, and expiry in a single process. It loses data on restart and does not coordinate across servers. Production needs a durable shared store with atomic uniqueness on `(webhook_id, delivery_id)`, an expiry policy, and a recorded delivery state. The reservation stays claimed on failures in Part 1. Before enabling production retries, decide how to recover abandoned claims and distinguish retryable failures from accepted deliveries. The sender may deliver an event more than once. The receiver should acknowledge recognized duplicates without rerunning completed work.
+| Outcome | HTTP response and retry policy |
+| --- | --- |
+| Completed successfully | `200` with status and execution ID. |
+| Duplicate claim | `202` with `{"status":"duplicate"}`. Applies to in-flight, completed, and abandoned claims. |
+| Node failure or invalid saved graph | `422`. A completed failed run includes its execution ID. An invalid graph records a rejected delivery without execution history. |
+| Workflow deadline | `504` with cancelled status and the saved execution ID. |
+| Invalid authentication | Generic `401`. |
+| Invalid media, event, or size | `415`, `400`, or `413`. The global raw limit is 64 KiB. |
+| Rate limited | `429` with `Retry-After: 60`. |
+| Storage unavailable | `503`. If a claim already committed, retries with the same ID remain duplicates. Inspect history before choosing a new ID. |
 
-## Part 2 endpoint plan
+Execution runs outside database transactions. History and the delivery's final state commit together. A process crash or failed final commit can leave a claimed delivery. This is bounded replay suppression, with no exactly-once guarantee or automatic recovery. A sender disconnect, rotation, or deactivation after a claim does not interrupt accepted work. Rotation defaults to immediate replacement and permits up to five minutes of old-key overlap. Revocation takes effect for subsequent claims.
 
-1. Look up the registered webhook and confirm it is active. Resolve its owner and workflow association on the server.
-2. Retrieve the selected verification key securely. Authenticate the request with the webhook signature. Browser JWT authentication continues to protect webhook management and the existing workflow APIs.
-3. Enforce the streaming byte limit and reject unsupported encodings and duplicate headers. Preserve the raw bytes before JSON middleware, then verify the HMAC, validate the event, and claim the delivery in the shared store.
-4. Resolve the saved graph using both workflow ID and owner ID. Run it under the applicable execution deadline, then record redacted execution history and the delivery outcome.
-5. Return a small acknowledgment and a safe identifier. Apply per-registration and source rate limits, publish only over HTTPS, and log safe outcomes without bodies, secrets, signatures, or authentication headers.
+Expired claims can be replaced on demand for their delivery ID. Operators may prune expired rows in bounded batches using `expires_at`; this leaves execution history intact. Registration and workflow deletion cascade through keys and claims. Workflow deletion retains execution history under its existing policy.
 
-Part 2 needs database-backed registrations, key lifecycle management, and atomic delivery storage, followed by ownership, rotation, and retry tests in PostgreSQL. Public HTTPS exposure follows those checks.
+The receiver has bounded per-process limits of 120 requests per socket address per minute, 30 verified events per registration per minute, and 32 concurrent processing requests. It does not trust forwarded source headers. Behind a proxy, configure independent edge rate limits and request timeouts. Terminate external traffic with HTTPS, restrict direct backend access, and protect the database and encryption-key backups. These controls are an MVP for local verification.
+
+## Registration and local signing
+
+Management endpoints require Bearer authentication. `POST /api/webhook-registrations` takes `workflowId`, `eventType`, `fields`, and `maxBodyBytes` and creates a disabled registration. Use GET to list or read safe metadata, PATCH with `{"enabled":true}` to enable after the saved graph passes webhook execution validation, and DELETE to remove the registration. POST `/:id/keys` with `{"overlapSeconds":0}` rotates the signing key. DELETE `/:id/keys/:keyId` revokes a key.
+
+1. From the `backend` directory, apply migrations with `npm.cmd run db:migrate`. Set a stable `WEBHOOK_ENCRYPTION_KEY` in `backend/.env` or the server environment. Generate one locally with `node -p "require('node:crypto').randomBytes(32).toString('base64')"` and keep it private. Start the API and frontend locally.
+2. Save **Webhook Trigger → Delay**. Select the trigger, register `demo.received` with `{"message":"string"}`, copy the one-time signing secret and key ID, then select **Enable**.
+3. In a second PowerShell terminal under `backend`, run the following with your registration ID and key ID.
+
+```powershell
+Set-Content -Encoding ASCII .\event.json '{"type":"demo.received","data":{"message":"hello"}}'
+$webhookUrl = Read-Host 'Webhook URL on loopback'
+$keyId = Read-Host 'Signing key ID'
+$env:NEXORA_WEBHOOK_SECRET = [System.Net.NetworkCredential]::new('', (Read-Host 'Signing secret' -AsSecureString)).Password
+node .\scripts\sign-webhook.cjs $webhookUrl $keyId .\event.json demo-1
+node .\scripts\sign-webhook.cjs $webhookUrl $keyId .\event.json demo-1
+Remove-Item Env:NEXORA_WEBHOOK_SECRET
+```
+
+The first call should return `200` with an execution ID, and the second should return `202`. Open **Executions** to confirm redaction and **Dashboard** to confirm the new run. The helper sends the file’s original bytes and accepts loopback URLs only.
 
 ## Offline tests
 
@@ -89,4 +114,4 @@ node --test dist/__tests__/webhook.test.js
 npm.cmd test
 ```
 
-The focused suite uses an independently calculated HMAC test vector, in-memory delivery claims, and an isolated workflow. The full suite also checks the real router with mocked workflow lookups, existing manual workflows, execution history mapping, and the HTTP Request executor. Both commands run without PostgreSQL or Docker.
+The focused suite uses an independently calculated HMAC test vector, in-memory delivery claims, and an isolated workflow. The offline suite also covers existing manual runs, execution history, and HTTP Request security. Run `npm.cmd run test:integration` against the migrated local PostgreSQL database for the real webhook, CLI, concurrency, and history checks.

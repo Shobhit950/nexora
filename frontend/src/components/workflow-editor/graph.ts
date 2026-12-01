@@ -15,6 +15,7 @@ export const operations = ['trim', 'uppercase', 'lowercase'] as const satisfies 
 
 export const nodeCatalog = {
   manualTrigger: { label: 'Manual Trigger', description: 'Start when triggered manually', color: '#c5a0fc' },
+  webhookTrigger: { label: 'Webhook Trigger', description: 'Start from a signed event', color: '#d0a5fa' },
   transform: { label: 'Transform', description: 'Change the format of text', color: '#91ddef' },
   delay: { label: 'Delay', description: 'Wait for a set duration', color: '#f0bc84' },
   httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
@@ -34,6 +35,8 @@ export function isNodeKind(value: string): value is NodeKind {
   return Object.hasOwn(nodeCatalog, value);
 }
 
+export const isTrigger = (type: NodeKind | undefined) => type === 'manualTrigger' || type === 'webhookTrigger';
+
 function newGraphId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -43,6 +46,7 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
   const base = { id: newGraphId(), position, ariaLabel: nodeCatalog[type].label, selected: true };
   switch (type) {
     case 'manualTrigger': return { ...base, type, data: {} };
+    case 'webhookTrigger': return { ...base, type, data: {} };
     case 'transform': return { ...base, type, data: { operation: 'trim' } };
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
     case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
@@ -63,7 +67,7 @@ export function connectionError({ source, target }: ConnectionEndpoints, { nodes
 function endpointError(source: string, target: string, kinds: ReadonlyMap<string, NodeKind>) {
   if (!kinds.has(source) || !kinds.has(target)) return 'Each connection must link two existing nodes.';
   if (source === target) return 'A node cannot connect to itself.';
-  if (kinds.get(target) === 'manualTrigger') return 'Manual Triggers have no input. Connect to a node with an input port.';
+  if (isTrigger(kinds.get(target))) return 'Triggers have no input. Connect to a node with an input port.';
 }
 
 export function isValidConnection(connection: ConnectionEndpoints, graph: EditorGraph) {
@@ -97,6 +101,7 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
       const base = { id, position: { x, y } };
       switch (type) {
         case 'manualTrigger': return { ...base, type, data: {} };
+        case 'webhookTrigger': return { ...base, type, data: {} };
         case 'transform': return { ...base, type, data: { operation: data.operation } };
         case 'delay': return { ...base, type, data: { durationMs: data.durationMs } };
         case 'httpRequest': return { ...base, type, data };
@@ -207,15 +212,18 @@ export function executionGraphHint(draft: ReturnType<typeof graphDraft>, savedEd
   const prepared = prepareGraph(draft, savedEdges);
   if ('error' in prepared) return prepared.error;
   const { nodes, edges } = prepared.graph;
-  const triggers = nodes.filter(node => node.type === 'manualTrigger');
-  if (!triggers.length) return 'Add a Manual Trigger to start the workflow.';
-  if (triggers.length > 1) return 'Keep one Manual Trigger and remove the extras.';
+  const triggers = nodes.filter(node => isTrigger(node.type));
+  if (!triggers.length) return 'Add a Manual Trigger or Webhook Trigger.';
+  if (triggers.length > 1) return 'Keep one trigger and remove the extras.';
+  if (triggers[0].type === 'webhookTrigger' && nodes.some(node => node.type === 'httpRequest')) {
+    return 'Remove HTTP Request nodes from webhook workflows.';
+  }
 
   const next = new Map<string, string>();
   const incoming = new Set<string>();
   const triggerId = triggers[0].id;
   for (const { source, target } of edges) {
-    if (target === triggerId) return 'Remove the connection into the Manual Trigger.';
+    if (target === triggerId) return 'Remove the connection into the trigger.';
     if (next.has(source) || incoming.has(target)) return 'Connect nodes in a single path without branches or merges.';
     next.set(source, target);
     incoming.add(target);
@@ -226,5 +234,5 @@ export function executionGraphHint(draft: ReturnType<typeof graphDraft>, savedEd
     for (let id: string | undefined = node.id; id !== undefined; id = next.get(id)) visited.add(id);
   }
   if (visited.size !== nodes.length) return 'Remove the circular connection to make the workflow executable.';
-  if (incoming.size !== nodes.length - 1) return 'Connect every node in one path starting from the Manual Trigger.';
+  if (incoming.size !== nodes.length - 1) return 'Connect every node in one path starting from the trigger.';
 }

@@ -22,6 +22,13 @@
       "when": 1795848556617,
       "tag": "0002_add_execution_history",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796137158242,
+      "tag": "0003_add_webhooks",
+      "breakpoints": true
     }
   ]
 }

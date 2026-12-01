@@ -67,12 +67,13 @@ export class VerifiedWebhookEvent {
 
   static async accept(
     request: WebhookRequest, options: WebhookVerificationOptions, deliveries: WebhookDeliveryStore,
+    acceptsPayload?: (type: string, data: Readonly<JsonObject>) => boolean,
   ): Promise<VerifiedWebhookEvent> {
     validateWebhookRequest(request);
     const rawBody = Buffer.from(request.rawBody);
     const { deliveryId, receivedAt } = verifyWebhookSignature(rawBody, request.signatureHeaders, options);
     const { type, data } = parseWebhookPayload(rawBody);
-    if (webhookCredential.test(deliveryId)) throw new WebhookError('INVALID_EVENT');
+    if (webhookCredential.test(deliveryId) || (acceptsPayload && !acceptsPayload(type, data))) throw new WebhookError('INVALID_EVENT');
 
     let claim;
     try {

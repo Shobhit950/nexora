@@ -6,12 +6,15 @@ import { frontendOrigin } from './config/env';
 import { authRouter } from './routes/auth.routes';
 import { executionHistoryRouter } from './routes/execution-history.routes';
 import { workflowRouter } from './routes/workflow.routes';
+import { webhookReceiverRouter, webhookRegistrationsRouter } from './routes/webhook.routes';
 
 const app = express();
 
 app.use(cors({ origin: frontendOrigin || false, credentials: true }));
 app.use('/api/workflows', workflowRouter);
 app.use('/api/executions', executionHistoryRouter);
+app.use('/api/webhooks', webhookReceiverRouter);
+app.use('/api/webhook-registrations', webhookRegistrationsRouter);
 app.use(express.json());
 
 app.get('/api/health', (_req, res) => {
