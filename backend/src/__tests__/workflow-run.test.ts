@@ -89,15 +89,15 @@ test('rejects missing or invalid Bearer tokens before parsing the body or loadin
   assert.equal(save.mock.callCount(), 0);
 });
 
-test('keeps webhook triggers outside workflow saves, manual runs, and the Express router', async t => {
+test('accepts webhook graphs for saving and rejects manual execution and unsigned delivery', async t => {
   const nodes = [{ id: 'hook', type: 'webhookTrigger', position: { x: 0, y: 0 }, data: {} }];
   const workflow = { ...draft, nodes, edges: [] };
   const update = t.mock.method(workflowService, 'updateWorkflow', async () => workflow);
   const { save } = mockWorkflowRun(t, workflow);
 
   const patch = await fetch(`${server.url}/api/workflows/${id}`, { method: 'PATCH', ...json({ nodes }, ownerToken) });
-  assert.equal(patch.status, 400);
-  assert.equal(update.mock.callCount(), 0);
+  assert.equal(patch.status, 200);
+  assert.equal(update.mock.callCount(), 1);
 
   const response = await run(id, json({ input: {} }, ownerToken));
   assert.equal(response.status, 422);
@@ -107,7 +107,7 @@ test('keeps webhook triggers outside workflow saves, manual runs, and the Expres
   assert.equal(save.mock.callCount(), 0);
 
   const webhook = await fetch(`${server.url}/api/webhooks/hook`, { method: 'POST', ...json({}) });
-  assert.equal(webhook.status, 404);
+  assert.equal(webhook.status, 401);
 });
 
 test('rejects an invalid workflow UUID before the database lookup', async t => {

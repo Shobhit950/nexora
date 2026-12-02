@@ -1,10 +1,10 @@
 ﻿import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { CaseSensitive, Check, CircleAlert, CircleMinus, Globe, Timer, Zap } from 'lucide-react';
+import { CaseSensitive, Check, CircleAlert, CircleMinus, Globe, Timer, Webhook, Zap } from 'lucide-react';
 import { memo, useContext } from 'react';
 import { CanvasExecutionContext, runStatusLabel } from './executionPresentation';
-import { nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
+import { isTrigger, nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
 
-const icons = { manualTrigger: Zap, transform: CaseSensitive, delay: Timer, httpRequest: Globe };
+const icons = { manualTrigger: Zap, webhookTrigger: Webhook, transform: CaseSensitive, delay: Timer, httpRequest: Globe };
 const number = new Intl.NumberFormat();
 const statusIcons = { success: Check, failed: CircleAlert, cancelled: CircleMinus };
 
@@ -20,7 +20,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
   const StatusIcon = status ? statusIcons[status] : null;
   const { label, description } = nodeCatalog[type];
   const duration = type === 'delay' ? parseDuration(data.durationMs) : null;
-  const detail = type === 'manualTrigger' ? description
+  const detail = isTrigger(type) ? description
     : type === 'transform' ? 'Operation: ' + data.operation
       : type === 'httpRequest' ? data.method + ' · ' + (data.url.trim().replace(/^https?:\/\//i, '') || 'Set a URL')
       : duration === null ? 'Set a valid duration' : number.format(duration) + ' ms';
@@ -28,8 +28,8 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
   return (
     <div className="editor-node-card" data-kind={type} data-selected={Boolean(selected)} data-run-status={status}>
       {/* A disabled hidden input port preserves edges to triggers already saved through the API. */}
-      <Handle type="target" position={Position.Left} isConnectable={isConnectable && type !== 'manualTrigger'}
-        className={type === 'manualTrigger' ? 'editor-legacy-handle' : undefined} aria-label={label + ' input'} />
+      <Handle type="target" position={Position.Left} isConnectable={isConnectable && !isTrigger(type)}
+        className={isTrigger(type) ? 'editor-legacy-handle' : undefined} aria-label={label + ' input'} />
       <WorkflowNodeIcon kind={type} />
       <div className="editor-node-label"><strong>{label}</strong><span title={type === 'httpRequest' ? detail : undefined}>{detail}</span></div>
       {status && StatusIcon && <button type="button" className="editor-node-run-status nodrag nopan"

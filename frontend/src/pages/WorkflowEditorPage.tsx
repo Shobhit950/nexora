@@ -99,6 +99,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const inspectorOpen = compact ? drawer === 'inspector' : inspectorDocked;
 
   const dirty = signature !== savedBaseline.signature;
+  const webhookGraph = graph.nodes.some(node => node.type === 'webhookTrigger');
   const graphHint = useMemo(() => executionGraphHint(graphDraft(graph), savedBaseline.edges), [graph, savedBaseline.edges]);
   const report = execution?.phase === 'report' ? execution.report : null;
   const graphChanged = execution?.phase === 'report' && execution.signature !== signature;
@@ -303,7 +304,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
           <div className="editor-title-line"><h1>{workflow.name}</h1><WorkflowStatusBadge status={workflow.status} /></div>
           <div className="editor-graph-readiness" data-ready={!graphHint} role="status">
             {graphHint ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-            <span><strong>{graphHint ? 'Needs attention' : 'Ready to run'}</strong>{graphHint && <small>{graphHint}</small>}</span>
+            <span><strong>{graphHint ? 'Needs attention' : webhookGraph ? 'Ready for signed events' : 'Ready to run'}</strong>{graphHint && <small>{graphHint}</small>}</span>
           </div>
           {workflow.description && <p className="editor-workflow-description">{workflow.description}</p>}
         </div>
@@ -341,10 +342,11 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
               {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}
               {busy ? 'Saving...' : 'Save workflow'}
             </button>
-            <button type="button" className="editor-button editor-run-primary" disabled={runBusy || busy}
+            <button type="button" className="editor-button editor-run-primary" disabled={runBusy || busy || webhookGraph}
+              title={webhookGraph ? 'Send a signed event to run this workflow.' : undefined}
               aria-haspopup="dialog" onClick={() => setRunDialog(true)}>
               {runBusy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
-              {execution?.phase === 'running' ? 'Running…' : 'Run Workflow'}
+              {execution?.phase === 'running' ? 'Running…' : webhookGraph ? 'Signed events only' : 'Run Workflow'}
             </button>
           </div>
         </div>
@@ -364,7 +366,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
         <EditorDock id="editor-inspector" label="Workflow inspector" overlay={compact} open={inspectorOpen} onClose={() => setDrawer(null)}>
           {!compact && <InspectorResize width={inspectorWidth} onChange={setInspectorWidth} />}
           <InspectorTabs tab={tab} onChange={next => { setInspectTarget(null); setTab(next); }}
-            settings={<NodeInspector graph={graph} onConnect={connect} onRemove={removeSelection} onFinishEdit={finishEdit}
+            settings={<NodeInspector graph={graph} workflowId={workflow.id} dirty={dirty} onConnect={connect} onRemove={removeSelection} onFinishEdit={finishEdit}
               onUpdate={(updated, group) => changeGraph(current => ({
                 ...current, nodes: current.nodes.map(node => node.id === updated.id ? { ...updated, position: node.position } : node),
               }), { group: updated.type === 'delay' ? 'duration-' + updated.id : group })} />}

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { workflowStatus } from '../db/schema';
 import type { WorkflowEdge, WorkflowNode } from '../db/workflow.types';
 import { getPublicHttpHost } from '../engine/http/http-destination';
-import { executableWorkflowNodesSchema, workflowEdgesSchema } from './workflow-graph.schema';
+import { savedWorkflowNodesSchema, workflowEdgesSchema } from './workflow-graph.schema';
 
 const name = z.string().trim().min(1).max(120).refine(value => !value.includes('\0'));
 const description = z.string().trim().max(2_000).refine(value => !value.includes('\0'));
@@ -24,7 +24,7 @@ export const listWorkflowsSchema = z.strictObject({
 export const updateWorkflowSchema = z.strictObject({
   name: name.optional(),
   description: description.nullable().optional(),
-  nodes: executableWorkflowNodesSchema.optional(),
+  nodes: savedWorkflowNodesSchema.optional(),
   edges: workflowEdgesSchema.optional(),
 }).refine(patch => Object.keys(patch).length > 0, 'Supply at least one workflow field.');
 

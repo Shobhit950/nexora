@@ -95,7 +95,7 @@ export function executeWorkflow(graph: unknown, initialInput: unknown = null, op
   return executeGraph(graph, initialInput, options, 'manualTrigger');
 }
 
-/** Offline runner for an event accepted by the webhook verification and delivery store. */
+/** Run an event accepted by the webhook verification and delivery store. */
 export async function executeWebhookWorkflow(
   graph: unknown, event: VerifiedWebhookEvent, signal?: AbortSignal,
 ): Promise<ExecutionResult> {

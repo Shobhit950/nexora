@@ -57,8 +57,11 @@ export const webhookTriggerNodeSchema = z.strictObject({
   data: z.strictObject({}),
 });
 export type WebhookTriggerNode = z.infer<typeof webhookTriggerNodeSchema>;
+export const savedWorkflowNodesSchema = z.array(z.discriminatedUnion('type', [
+  ...executableNodeSchema.options, webhookTriggerNodeSchema,
+])).max(100);
 
-// Used only by the isolated webhook runner. The saved-workflow schema above stays separate.
+// Webhook execution deliberately excludes HTTP Request nodes.
 export const webhookWorkflowNodesSchema = z.array(z.discriminatedUnion('type', [
   ...nodeSchema.options, webhookTriggerNodeSchema,
 ])).max(100);

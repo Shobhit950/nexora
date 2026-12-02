@@ -11,6 +11,8 @@ export default defineConfig({
     proxy: {
       '/api/workflows': { target: 'http://localhost:8000' },
       '/api/executions': { target: 'http://localhost:8000' },
+      '/api/webhooks': { target: 'http://localhost:8000' },
+      '/api/webhook-registrations': { target: 'http://localhost:8000' },
       '/api/auth': {
         target: 'http://localhost:8000',
         configure(proxy) {

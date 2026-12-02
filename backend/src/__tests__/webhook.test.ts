@@ -242,7 +242,7 @@ test('runs a verified event through the isolated webhook trigger and preserves d
   await assert.rejects(executeWebhookWorkflow(graph, {} as VerifiedWebhookEvent), failure('INVALID_EVENT'));
 });
 
-test('keeps the trigger outside saved workflows and manual runs, with or without HTTP opt-in', async () => {
+test('keeps the trigger outside manual runs, with or without HTTP opt-in', async () => {
   assert.equal(webhookTriggerNodeSchema.safeParse(trigger).success, true);
   assert.equal(webhookTriggerNodeSchema.safeParse({ ...trigger, data: { secret: 'fixture' } }).success, false);
   assert.equal(executableWorkflowNodesSchema.safeParse([trigger]).success, false);
