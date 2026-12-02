@@ -18,6 +18,7 @@ export type ExecutionListItem = ExecutionOutcome & {
 export type ExecutionStep = ExecutionOutcome & HistoricalResult & {
   nodeId: string;
   nodeType: WorkflowNode['type'];
+  conditionResult?: boolean | null;
   stepOrder: number;
 };
 export type ExecutionDetails = ExecutionListItem & HistoricalResult & { steps: ExecutionStep[] };

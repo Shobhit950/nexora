@@ -1,0 +1,2 @@
+ALTER TABLE "execution_steps" ADD COLUMN "condition_result" boolean;--> statement-breakpoint
+ALTER TABLE "execution_steps" ADD CONSTRAINT "execution_steps_condition_result_valid" CHECK ("execution_steps"."condition_result" is null or ("execution_steps"."node_type" = 'condition' and "execution_steps"."status" = 'success'));

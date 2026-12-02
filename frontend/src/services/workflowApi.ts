@@ -24,12 +24,26 @@ export type HttpRequestConfig = {
   timeoutMs?: number;
 };
 
+export type MappingConfig = {
+  mappings: { source: string; target: string }[];
+  output?: 'merge' | 'replace';
+  onMissing?: 'error' | 'skip';
+};
+
+export type ConditionDefinition =
+  | { field: string; operator: 'exists' | 'notExists' }
+  | { field: string; operator: 'equals' | 'notEquals'; value: string | number | boolean | null }
+  | { field: string; operator: 'greaterThan' | 'greaterThanOrEqual' | 'lessThan' | 'lessThanOrEqual'; value: number }
+  | { operator: 'AND' | 'OR'; conditions: ConditionDefinition[] };
+
 type WorkflowNodeSettings =
   | { type: 'manualTrigger'; data: Record<string, never> }
   | { type: 'webhookTrigger'; data: Record<string, never> }
   | { type: 'transform'; data: { operation: 'trim' | 'uppercase' | 'lowercase' } }
   | { type: 'delay'; data: { durationMs: number } }
-  | { type: 'httpRequest'; data: HttpRequestConfig };
+  | { type: 'httpRequest'; data: HttpRequestConfig }
+  | { type: 'mapping'; data: MappingConfig }
+  | { type: 'condition'; data: ConditionDefinition };
 
 export type WorkflowNode = WorkflowNodeSettings & {
   id: string;

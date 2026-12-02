@@ -62,8 +62,8 @@ node --test dist/conditions/__tests__/condition.test.js
 npm.cmd test
 ```
 
-The focused test command runs the condition suite. The existing npm test command covers the rest of the database-independent backend, including the mapping library.
+The focused test command runs the condition suite. The npm test command includes this suite and the other database-independent backend tests.
 
-## Future branching integration
+## Use in a saved workflow
 
-The evaluator returns a result for a caller to use. A branching phase needs a saved Condition node contract, validated true and false edge handles, engine scheduling for the selected path, and execution reporting for branches. The same evaluator can check the data delivered by earlier nodes after that wiring is in place.
+Set a `condition` node's `data` to a definition from this guide. The engine evaluates the JSON from the preceding node and follows the matching `true` or `false` source handle. An absent selected edge ends the run successfully with the current JSON. An evaluation error fails the Condition step. See the [branching graph contract](BRANCHING_GRAPH_PLANNER.md) for graph and editor details.

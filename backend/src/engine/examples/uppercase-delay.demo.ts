@@ -19,6 +19,8 @@ const labels: Record<NodeExecutionResult['nodeType'], string> = {
   transform: 'Transform (uppercase)',
   delay: 'Delay (1000 ms)',
   httpRequest: 'HTTP Request',
+  mapping: 'Mapping',
+  condition: 'Condition',
 };
 
 async function main() {

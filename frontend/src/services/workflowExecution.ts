@@ -8,6 +8,12 @@ export type RunStatus = 'success' | 'failed' | 'cancelled';
 type GraphIssue = { code: string; message: string; path?: string[]; nodeId?: string; edgeId?: string };
 export type RunError = { code: string; message: string; issues?: GraphIssue[] };
 type Timing = { startedAt: string; finishedAt: string; durationMs: number };
+type ConditionDecision = {
+  nodeId: string;
+  result: boolean;
+  branch: 'true' | 'false';
+  selectedEdge: { edgeId: string; targetNodeId: string } | null;
+};
 
 export type RunNodeResult = Timing & {
   nodeId: string;
@@ -15,7 +21,8 @@ export type RunNodeResult = Timing & {
   input: WorkflowJson;
   httpRequest?: Pick<HttpRequestConfig, 'method' | 'url'>;
 } & (
-  { status: 'success'; output: WorkflowJson } | { status: 'failed' | 'cancelled'; error: RunError }
+  { status: 'success'; output: WorkflowJson; conditionDecision?: ConditionDecision }
+  | { status: 'failed' | 'cancelled'; error: RunError }
 );
 
 export type WorkflowRunReport = Timing & {

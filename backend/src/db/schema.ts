@@ -156,6 +156,7 @@ export const executionSteps = pgTable('execution_steps', {
   executionId: uuid('execution_id').notNull().references(() => executions.id, { onDelete: 'cascade' }),
   nodeId: varchar('node_id', { length: 64 }).notNull(),
   nodeType: varchar('node_type', { length: 64 }).$type<NodeExecutionResult['nodeType']>().notNull(),
+  conditionResult: boolean('condition_result'),
   stepOrder: integer('step_order').notNull(),
   status: executionStatus('status').notNull(),
   input: jsonb('input').$type<ExecutionPayloadSummary>().notNull(),
@@ -168,6 +169,7 @@ export const executionSteps = pgTable('execution_steps', {
 }, (table) => [
   uniqueIndex('execution_steps_execution_order_unique').on(table.executionId, table.stepOrder),
   check('execution_steps_order_valid', sql`${table.stepOrder} >= 0`),
+  check('execution_steps_condition_result_valid', sql`${table.conditionResult} is null or (${table.nodeType} = 'condition' and ${table.status} = 'success')`),
   ...executionResultChecks(table, 'execution_steps'),
 ]);
 

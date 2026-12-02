@@ -1,18 +1,36 @@
 import { z } from 'zod';
+import { startBranchPlan } from '../branching/branch-planner';
+import type { BranchingErrorCode } from '../branching/branching-error';
+import { validateBranchingTopology } from '../branching/branching-validator';
+import type { BranchPlanStep } from '../branching/branching.types';
 import {
   executableWorkflowNodesSchema, webhookWorkflowNodesSchema, workflowEdgesSchema, workflowNodesSchema,
   type EngineWorkflowNode,
 } from '../validators/workflow-graph.schema';
 import type { ExecutionTrigger, GraphIssue } from './execution.types';
-import { executionPath } from './graph-traversal';
 
 const graphSchema = z.object({ nodes: workflowNodesSchema, edges: workflowEdgesSchema });
 const httpGraphSchema = graphSchema.extend({ nodes: executableWorkflowNodesSchema });
 const webhookGraphSchema = graphSchema.extend({ nodes: webhookWorkflowNodesSchema });
 
 type GraphValidation =
-  | { valid: true; orderedNodes: EngineWorkflowNode[] }
+  | { valid: true; firstStep: Extract<BranchPlanStep, { kind: 'node' }>; nodeById: ReadonlyMap<string, EngineWorkflowNode> }
   | { valid: false; issues: GraphIssue[] };
+
+const topologyIssueCodes: Partial<Record<BranchingErrorCode, GraphIssue['code']>> = {
+  MISSING_TRIGGER: 'TRIGGER_COUNT',
+  MULTIPLE_TRIGGERS: 'TRIGGER_COUNT',
+  DUPLICATE_NODE_ID: 'DUPLICATE_NODE_ID',
+  DUPLICATE_EDGE_ID: 'DUPLICATE_EDGE_ID',
+  MISSING_NODE_REFERENCE: 'UNKNOWN_NODE',
+  INVALID_EDGE_LABEL: 'INVALID_EDGE_HANDLE',
+  DUPLICATE_BRANCH_EDGE: 'BRANCHING',
+  UNSUPPORTED_FAN_OUT: 'BRANCHING',
+  UNSUPPORTED_MERGE: 'MERGING',
+  CYCLE: 'CYCLE',
+  DISCONNECTED_NODE: 'DISCONNECTED',
+  TRIGGER_HAS_PREDECESSOR: 'TRIGGER_HAS_PREDECESSOR',
+};
 
 function invalid(issue: GraphIssue): GraphValidation {
   return { valid: false, issues: [issue] };
@@ -40,58 +58,17 @@ export function validateExecutionGraph(
     };
   }
 
-  const { nodes, edges } = parsed.data;
-  const nodeById = new Map<string, EngineWorkflowNode>();
-  for (const node of nodes) {
-    if (nodeById.has(node.id)) {
-      return invalid({ code: 'DUPLICATE_NODE_ID', message: 'Node IDs must be unique.', nodeId: node.id });
-    }
-    nodeById.set(node.id, node);
+  const firstStep = startBranchPlan(parsed.data, validateBranchingTopology);
+  if (firstStep.kind === 'error') {
+    const { code, message, nodeId, edgeId } = firstStep.error;
+    return invalid({
+      code: topologyIssueCodes[code] ?? 'INVALID_CONFIGURATION', message,
+      ...(nodeId !== undefined && { nodeId }), ...(edgeId !== undefined && { edgeId }),
+    });
   }
-
   const triggerName = triggerType === 'manualTrigger' ? 'manual' : 'webhook';
-  const triggers = nodes.filter(node => node.type === 'manualTrigger' || node.type === 'webhookTrigger');
-  const [trigger] = triggers;
-  if (triggers.length !== 1 || trigger?.type !== triggerType) {
+  if (firstStep.kind !== 'node' || firstStep.nodeType !== triggerType) {
     return invalid({ code: 'TRIGGER_COUNT', message: `Exactly one ${triggerName} trigger is required.` });
   }
-
-  const edgeIds = new Set<string>();
-  const hasPredecessor = new Set<string>();
-  const successorById = new Map<string, EngineWorkflowNode>();
-  for (const edge of edges) {
-    const edgeId = edge.id;
-    if (edgeIds.has(edgeId)) {
-      return invalid({ code: 'DUPLICATE_EDGE_ID', message: 'Edge IDs must be unique.', edgeId });
-    }
-    edgeIds.add(edgeId);
-
-    const target = nodeById.get(edge.target);
-    if (!nodeById.has(edge.source) || !target) {
-      return invalid({ code: 'UNKNOWN_NODE', message: 'Every edge must connect two existing nodes.', edgeId });
-    }
-    if (successorById.has(edge.source)) {
-      return invalid({ code: 'BRANCHING', message: 'A node can have at most one outgoing edge.', nodeId: edge.source, edgeId });
-    }
-    if (hasPredecessor.has(edge.target)) {
-      return invalid({ code: 'MERGING', message: 'A node can have at most one incoming edge.', nodeId: edge.target, edgeId });
-    }
-    successorById.set(edge.source, target);
-    hasPredecessor.add(edge.target);
-  }
-
-  const roots = nodes.filter(node => !hasPredecessor.has(node.id));
-  const paths = roots.map(root => executionPath(root, successorById));
-  // In a linear graph, a component without a root is a cycle.
-  if (paths.reduce((count, path) => count + path.length, 0) !== nodes.length) {
-    return invalid({ code: 'CYCLE', message: 'Execution graphs cannot contain cycles.' });
-  }
-  if (hasPredecessor.has(trigger.id)) {
-    return invalid({ code: 'TRIGGER_HAS_PREDECESSOR', message: `The ${triggerName} trigger cannot have an incoming edge.`, nodeId: trigger.id });
-  }
-  const [path] = paths;
-  if (paths.length !== 1 || !path) {
-    return invalid({ code: 'DISCONNECTED', message: `Every node must be on the path from the ${triggerName} trigger.` });
-  }
-  return { valid: true, orderedNodes: path };
+  return { valid: true, firstStep, nodeById: new Map(parsed.data.nodes.map(node => [node.id, node])) };
 }

@@ -435,6 +435,56 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
     }
     assert.equal(transport.mock.callCount(), 2);
   });
+  await t.test('saves Mapping and Condition graphs and persists only the selected steps and boolean decision', async () => {
+    const createdBranch = await api('/workflows', { method: 'POST', ...json({ name: 'Branch integration' }, owner.token) });
+    assert.equal(createdBranch.status, 201);
+    const { id } = await createdBranch.json() as { id: string };
+    const branchPath = `/workflows/${id}`;
+    const position = { x: 0, y: 0 };
+    const graph = {
+      nodes: [
+        { id: 'start', type: 'manualTrigger', position, data: {} },
+        { id: 'project', type: 'mapping', position, data: { mappings: [{ source: 'record.label', target: 'text' }], output: 'replace' } },
+        { id: 'decide', type: 'condition', position, data: { field: 'text', operator: 'equals', value: 'match' } },
+        { id: 'yes', type: 'transform', position, data: { operation: 'uppercase' } },
+        { id: 'no', type: 'delay', position, data: { durationMs: 1 } },
+      ],
+      edges: [
+        { id: 'project-input', source: 'start', target: 'project' },
+        { id: 'evaluate', source: 'project', target: 'decide' },
+        { id: 'true-branch', source: 'decide', target: 'yes', sourceHandle: 'true' },
+        { id: 'false-branch', source: 'decide', target: 'no', sourceHandle: 'false' },
+      ],
+    };
+    const savedGraph = await api(branchPath, { method: 'PATCH', ...json(graph, owner.token) });
+    assert.equal(savedGraph.status, 200);
+    const reloaded = await (await api(branchPath, { headers: auth })).json() as typeof graph;
+    assert.deepEqual(reloaded.edges, graph.edges);
+    for (const [label, selected, expected] of [['match', true, 'MATCH'], ['different', false, 'different']] as const) {
+      const input = { record: { label, privateValue: 'branch-sensitive-fixture' } };
+      const response = await api(`${branchPath}/run`, { method: 'POST', ...json({ input }, owner.token) });
+      assert.equal(response.status, 200);
+      const report = await response.json() as WorkflowRunReport;
+      assert.ok(report.status === 'success' && report.executionId);
+      assert.deepEqual(report.output, { text: expected });
+      const branch = selected ? 'true' : 'false';
+      const target = selected ? 'yes' : 'no';
+      const decision = report.nodes[2];
+      assert.equal(decision?.status, 'success');
+      assert.deepEqual(decision.conditionDecision, {
+        nodeId: 'decide', result: selected, branch, selectedEdge: { edgeId: `${branch}-branch`, targetNodeId: target },
+      });
+      const historical = await details(report.executionId);
+      assert.deepEqual(historical.steps.map(step => [step.nodeId, step.conditionResult]), [
+        ['start', null], ['project', null], ['decide', selected], [target, null],
+      ]);
+      for (const step of historical.steps) {
+        assert.deepEqual(step.input, redacted);
+        assert.deepEqual(step.output, redacted);
+      }
+      assert.doesNotMatch(JSON.stringify(historical), /branch-sensitive-fixture|record\.label|MATCH|different|selectedEdge/);
+    }
+  });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);
 

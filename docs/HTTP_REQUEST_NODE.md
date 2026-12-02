@@ -1,6 +1,6 @@
 # HTTP Request node
 
-Use **HTTP Request** in a saved Nexora workflow to call a public HTTP or HTTPS endpoint with GET or POST and pass the response to the next node. The workflow editor supports the same linear graph rules as the authenticated Run Workflow API.
+Use **HTTP Request** in a saved manual workflow to call a public HTTP or HTTPS endpoint with GET or POST and pass the response to the next node. A [Condition](BRANCHING_GRAPH_PLANNER.md) can select an HTTP Request step or route based on its response. Webhook workflows exclude HTTP Request nodes.
 
 Saved graphs accept `httpRequest` nodes through the existing graph validator. The application enables execution through the backend environment setting `ENABLE_HTTP_REQUEST`. It defaults to enabled in development and disabled when `NODE_ENV=production`. Set `ENABLE_HTTP_REQUEST=true` in the production server environment after verifying outbound network policies. Standalone engine calls still require the trusted `enableHttpRequest: true` engine option. The Run Workflow request body accepts only `input`.
 

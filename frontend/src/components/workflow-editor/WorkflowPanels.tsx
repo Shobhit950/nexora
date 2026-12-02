@@ -4,14 +4,15 @@ import { Dropdown } from '../Dropdown';
 import { HttpRequestSettings } from './HttpRequestSettings';
 import { WebhookSettings } from './WebhookSettings';
 import {
-  isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration,
+  branchHandles, isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration, parseNodeSettings,
   type ConnectionEndpoints, type EditorGraph, type EditorNode, type NodeKind,
 } from './graph';
 import { WorkflowNodeIcon } from './WorkflowNodes';
 
-const kinds = ['manualTrigger', 'webhookTrigger', 'transform', 'delay', 'httpRequest'] as const;
+const kinds = Object.keys(nodeCatalog) as NodeKind[];
 const operationLabels = { trim: 'Trim whitespace', uppercase: 'Uppercase', lowercase: 'Lowercase' };
 const operationOptions = operations.map(value => ({ value, label: operationLabels[value] }));
+const branchOptions = branchHandles.map(value => ({ value, label: value === 'true' ? 'True' : 'False' }));
 
 export function NodePalette({ count, onAdd }: { count: number; onAdd: (kind: NodeKind) => void }) {
   const disabled = count >= MAX_NODES;
@@ -45,20 +46,25 @@ function Connections({ node, graph, onConnect }: {
   node: EditorNode; graph: EditorGraph; onConnect: (connection: ConnectionEndpoints) => void;
 }) {
   const [target, setTarget] = useState('');
+  const [branch, setBranch] = useState<'true' | 'false'>('true');
+  const sourceHandle = node.type === 'condition' ? branch : null;
   const targets = graph.nodes.flatMap((candidate, index) => (
-    isValidConnection({ source: node.id, target: candidate.id }, graph)
+    isValidConnection({ source: node.id, target: candidate.id, sourceHandle }, graph)
       ? [{ value: candidate.id, label: nodeCatalog[candidate.type].label + ' - Node ' + (index + 1) }] : []
   ));
   const available = targets.some(option => option.value === target);
   if (graph.edges.length >= MAX_EDGES) return <p className="editor-panel-hint">Connection limit reached.</p>;
-  if (!targets.length) return null;
+  if (!targets.length && node.type !== 'condition') return null;
 
   return (
     <div className="editor-node-connect">
       <h3>Connect to a node</h3>
-      <Dropdown label="Connection target" value={available ? target : ''} options={[{ value: '', label: 'Choose a node' }, ...targets]} onChange={setTarget} />
+      {node.type === 'condition' && <Dropdown label="Condition output" value={branch} options={branchOptions}
+        onChange={value => { setBranch(value); setTarget(''); }} />}
+      <Dropdown label="Connection target" value={available ? target : ''} disabled={!targets.length}
+        options={[{ value: '', label: targets.length ? 'Choose a node' : 'No available target' }, ...targets]} onChange={setTarget} />
       <button type="button" className="editor-button" disabled={!available} onClick={() => {
-        onConnect({ source: node.id, target });
+        onConnect({ source: node.id, target, sourceHandle });
         setTarget('');
       }}>
         <ArrowRight size={16} aria-hidden="true" /> Connect
@@ -83,6 +89,8 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
   const node = count === 1 ? selectedNodes[0] : undefined;
   const edge = count === 1 ? selectedEdges[0] : undefined;
   const invalidDuration = node?.type === 'delay' && parseDuration(node.data.durationMs) === null;
+  const jsonSettings = node?.type === 'mapping' || node?.type === 'condition' ? parseNodeSettings(node.type, node.data.json) : undefined;
+  const jsonError = jsonSettings && 'error' in jsonSettings ? jsonSettings.error : undefined;
 
   return (
     <section className="editor-panel editor-inspector" aria-labelledby="editor-settings-title">
@@ -117,9 +125,19 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
         )}
         {node.type === 'httpRequest' && <HttpRequestSettings key={'http-settings-' + node.id} draft={node.data} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
+        {(node.type === 'mapping' || node.type === 'condition') && <div className="editor-field">
+          <label htmlFor={inputId}>{nodeCatalog[node.type].label} configuration (JSON)</label>
+          <textarea id={inputId} rows={8} spellCheck={false} value={node.data.json} aria-describedby={inputId + '-hint'}
+            aria-invalid={Boolean(jsonError)} onBlur={onFinishEdit}
+            onChange={event => onUpdate({ ...node, data: { json: event.target.value } }, 'json-' + node.id)} />
+          <p id={inputId + '-hint'} className={jsonError ? 'editor-field-error' : 'editor-panel-hint'}>
+            {jsonError ?? (node.type === 'mapping' ? 'Set source and target field paths. Use replace to output only mapped fields.'
+              : 'Compare a field or group conditions with AND or OR. An unconnected selected output ends the run.')}
+          </p>
+        </div>}
         <Connections key={node.id} node={node} graph={graph} onConnect={onConnect} />
       </> : edge ? (
-        <p className="editor-panel-hint">Connection selected. Use the button below to remove it.</p>
+        <p className="editor-panel-hint">{edge.sourceHandle ? `Condition output ${edge.sourceHandle}.` : 'Connection selected.'} Use the button below to remove it.</p>
       ) : count ? (
         <p className="editor-panel-hint">{count} items selected. Select one node to edit its settings.</p>
       ) : (

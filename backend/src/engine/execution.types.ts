@@ -1,3 +1,4 @@
+import type { ConditionDecision } from '../branching/branching.types';
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import type { HttpRequestConfig } from '../validators/http-request.schema';
 import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
@@ -13,7 +14,7 @@ export type ExecutionOptions = {
 
 export type GraphIssue = {
   code: 'INVALID_CONFIGURATION' | 'TRIGGER_COUNT' | 'DUPLICATE_NODE_ID' | 'DUPLICATE_EDGE_ID'
-    | 'UNKNOWN_NODE' | 'BRANCHING' | 'MERGING' | 'CYCLE' | 'TRIGGER_HAS_PREDECESSOR' | 'DISCONNECTED';
+    | 'UNKNOWN_NODE' | 'BRANCHING' | 'MERGING' | 'CYCLE' | 'TRIGGER_HAS_PREDECESSOR' | 'DISCONNECTED' | 'INVALID_EDGE_HANDLE';
   message: string;
   path?: string[];
   nodeId?: string;
@@ -42,7 +43,7 @@ export type NodeExecutionResult = Timing & {
   input: WorkflowJsonValue;
   httpRequest?: Pick<HttpRequestConfig, 'method' | 'url'>;
 } & (
-  | { status: 'success'; output: WorkflowJsonValue }
+  | { status: 'success'; output: WorkflowJsonValue; conditionDecision?: ConditionDecision }
   | { status: 'failed' | 'cancelled'; error: ExecutionError }
 );
 

@@ -1,6 +1,6 @@
 import { evaluateCondition } from '../conditions/evaluate-condition';
 import { branchingFailure } from './branching-error';
-import type { BranchLabel, BranchPlan, BranchPlanStep, ConditionDecision } from './branching.types';
+import type { BranchLabel, BranchPlan, BranchPlanProgress, BranchPlanStep, ConditionDecision } from './branching.types';
 import { validateBranchingGraph } from './branching-validator';
 
 type SelectedNode = { id: string; previous: SelectedNode | undefined; decision?: ConditionDecision };
@@ -20,13 +20,15 @@ function complete(previous: SelectedNode | undefined, nodeIds: Iterable<string>)
   };
 }
 
-/** Produce one step at a time. Only a Condition step consumes runtime data. */
-export function startBranchPlan(input: unknown): BranchPlanStep {
-  const validation = validateBranchingGraph(input);
+/** Produce one step at a time, using topology-only validation for an already parsed execution graph. */
+export function startBranchPlan<T>(
+  input: T, validate: (input: T) => ReturnType<typeof validateBranchingGraph> = validateBranchingGraph,
+): BranchPlanStep {
+  const validation = validate(input);
   if (validation.kind === 'error') return validation;
   const { graph } = validation;
 
-  function next(nodeId: string | undefined, previous?: SelectedNode): BranchPlanStep {
+  function next(nodeId: string | undefined, previous?: SelectedNode): BranchPlanProgress {
     if (nodeId === undefined) return { kind: 'complete', plan: complete(previous, graph.nodes.keys()) };
     // All edge endpoints and the trigger exist in the validated snapshot.
     const node = graph.nodes.get(nodeId)!;
@@ -51,7 +53,7 @@ export function startBranchPlan(input: unknown): BranchPlanStep {
           nodeId, result: outcome.result, branch,
           selectedEdge: edge ? { edgeId: edge.id, targetNodeId: edge.target } : null,
         };
-        return next(edge?.target, { id: nodeId, previous, decision });
+        return { ...next(edge?.target, { id: nodeId, previous, decision }), decision: structuredClone(decision) };
       },
     };
   }

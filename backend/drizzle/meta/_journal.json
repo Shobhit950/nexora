@@ -29,6 +29,13 @@
       "when": 1796137158242,
       "tag": "0003_add_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796202340142,
+      "tag": "0004_add_condition_result",
+      "breakpoints": true
     }
   ]
 }

@@ -201,6 +201,33 @@ test('PostgreSQL webhook registration, signature verification, deduplication and
   const failedReport = await failed.json() as { executionId: string; status: string };
   assert.equal(failedReport.status, 'failed');
   assert.equal((await api('/executions/' + failedReport.executionId, 'GET', undefined, owner)).status, 200);
+
+  const branched = {
+    nodes: [
+      ...graph(1).nodes,
+      { id: 'map', type: 'mapping', position, data: { mappings: [{ source: 'data.message', target: 'text' }], output: 'replace' } },
+      { id: 'check', type: 'condition', position, data: { field: 'text', operator: 'equals', value: 'another value' } },
+      { id: 'skip', type: 'delay', position, data: { durationMs: 60_000 } },
+    ],
+    edges: [
+      { id: 'project', source: 'hook', target: 'map' },
+      { id: 'decide', source: 'map', target: 'check' },
+      { id: 'match', source: 'check', target: 'skip', sourceHandle: 'true' },
+      { id: 'other', source: 'check', target: 'wait', sourceHandle: 'false' },
+    ],
+  };
+  assert.equal((await api(workflowPath, 'PATCH', branched, owner)).status, 200);
+  assert.equal((await enabled(true)).status, 200);
+  const branchedDelivery = await send(signed(replacement));
+  assert.equal(branchedDelivery.status, 200);
+  const branchedReport = await branchedDelivery.json() as { executionId: string };
+  const branchedHistory = await (await api('/executions/' + branchedReport.executionId, 'GET', undefined, owner)).json() as {
+    steps: { nodeId: string; conditionResult: boolean | null }[];
+  };
+  assert.deepEqual(branchedHistory.steps.map(step => [step.nodeId, step.conditionResult]), [
+    ['hook', null], ['map', null], ['check', false], ['wait', null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(branchedHistory), /redacted fixture|data\.message|another value/);
   assert.equal((await api(path, 'DELETE', undefined, owner)).status, 204);
   assert.equal((await send(signed(replacement))).status, 401);
   assert.equal((await api('/executions/' + completed.executionId, 'GET', undefined, owner)).status, 200);

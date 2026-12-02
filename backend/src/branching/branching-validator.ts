@@ -1,6 +1,6 @@
 import type { WorkflowEdge } from '../db/workflow.types';
 import { branchingFailure, type BranchingFailure } from './branching-error';
-import { branchingGraphSchema, graphSchemaError, type BranchingNode } from './branching.schema';
+import { branchingGraphSchema, graphSchemaError, type BranchingGraph, type BranchingNode } from './branching.schema';
 import type { BranchLabel, OutgoingEdges, ValidatedBranchingGraph } from './branching.types';
 
 type Validation = { kind: 'valid'; graph: ValidatedBranchingGraph } | BranchingFailure;
@@ -45,10 +45,14 @@ function validateConnectivity(
 export function validateBranchingGraph(input: unknown): Validation {
   const parsed = branchingGraphSchema.safeParse(input);
   if (!parsed.success) return graphSchemaError(input, parsed.error.issues[0]);
+  return validateBranchingTopology(parsed.data);
+}
 
+/** Check a graph whose node and edge configurations have already been parsed. */
+export function validateBranchingTopology(graph: BranchingGraph): Validation {
   const nodes = new Map<string, BranchingNode>();
   const triggers: string[] = [];
-  for (const node of parsed.data.nodes) {
+  for (const node of graph.nodes) {
     if (nodes.has(node.id)) return branchingFailure('DUPLICATE_NODE_ID', { nodeId: node.id });
     nodes.set(node.id, node);
     if (node.type === 'manualTrigger' || node.type === 'webhookTrigger') triggers.push(node.id);
@@ -60,7 +64,7 @@ export function validateBranchingGraph(input: unknown): Validation {
   const edgeIds = new Set<string>();
   const incoming = new Map<string, WorkflowEdge>();
   const outgoing = new Map<string, Map<BranchLabel | null, WorkflowEdge>>();
-  for (const edge of parsed.data.edges) {
+  for (const edge of graph.edges) {
     const edgeId = edge.id;
     if (edgeIds.has(edgeId)) return branchingFailure('DUPLICATE_EDGE_ID', { edgeId });
     edgeIds.add(edgeId);

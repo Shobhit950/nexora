@@ -24,8 +24,9 @@ export type BranchPlan = {
   excludedNodeIds: string[];
 };
 
-export type BranchPlanStep =
-  | { kind: 'node'; nodeId: string; nodeType: Exclude<BranchingNode['type'], 'condition'>; advance(): BranchPlanStep }
-  | { kind: 'condition'; nodeId: string; advance(input?: unknown): BranchPlanStep }
-  | { kind: 'complete'; plan: BranchPlan }
-  | BranchingFailure;
+export type BranchPlanProgress =
+  | { kind: 'node'; nodeId: string; nodeType: Exclude<BranchingNode['type'], 'condition'>; advance(): BranchPlanProgress }
+  | { kind: 'condition'; nodeId: string; advance(input?: unknown): (BranchPlanProgress & { decision: ConditionDecision }) | BranchingFailure }
+  | { kind: 'complete'; plan: BranchPlan };
+
+export type BranchPlanStep = BranchPlanProgress | BranchingFailure;

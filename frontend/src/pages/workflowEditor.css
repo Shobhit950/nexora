@@ -175,6 +175,8 @@
 :is(.editor-node-card, .editor-node-icon)[data-kind="transform"] { --editor-node-tone: #91ddef; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="delay"] { --editor-node-tone: #f0bc84; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="httpRequest"] { --editor-node-tone: #a4b6ff; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="mapping"] { --editor-node-tone: #9fe3bb; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="condition"] { --editor-node-tone: #efadcf; }
 .editor-node-card {
   position: relative;
   display: flex;
@@ -212,6 +214,15 @@
 }
 .editor-node-card .react-flow__handle:is(.valid, :hover) { background: var(--editor-node-tone); }
 .editor-node-card .editor-legacy-handle { opacity: 0; pointer-events: none; }
+.editor-branch-label {
+  position: absolute;
+  right: 11px;
+  transform: translateY(-50%);
+  color: #e8dcf6;
+  font-size: .68rem;
+  text-transform: capitalize;
+  pointer-events: none;
+}
 
 .editor-settings-node { display: flex; align-items: center; gap: 8px; margin: 13px 0 11px; }
 .editor-settings-node > div { display: grid; min-width: 0; gap: 2px; }

@@ -73,6 +73,7 @@ export function prepareExecutionHistory(
       return {
         nodeId: node.nodeId,
         nodeType: node.nodeType,
+        conditionResult: node.nodeType === 'condition' && node.status === 'success' ? node.conditionDecision?.result ?? null : null,
         stepOrder,
         input: summarizePayload(node.input),
         ...prepareOutcome(node),

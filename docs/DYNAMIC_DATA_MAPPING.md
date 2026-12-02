@@ -88,8 +88,6 @@ The module reuses `WorkflowJsonValue` and the existing safe workflow JSON valida
 
 The library limits compact UTF-8 JSON input and output to 128 KiB each and configuration to 32 KiB. Input and output can nest up to 24 levels. The library's budget includes wrapper fields and copied values. Any caller that sends the result to an existing API or HTTP Request node still needs to honor that boundary's size limits. Strict Zod schemas cover field references, rules, configuration, results, and errors. Errors carry a stable `code` and a safe `message`, with a zero-based `ruleIndex` and `field` when a specific rule is responsible.
 
-## Future workflow integration
+## Use in a saved workflow
 
-An HTTP Request integration could read from `http.body` and map fields into a later request's validated body. A webhook integration could map business data from `data` and event metadata from `event`. A future Transform integration could map a nested source such as `data.customer.name` to the top-level `text` field before using the existing text transform. Future Condition nodes can use the same resolver and distinguish absent fields from explicit null.
-
-The current Transform executor still reads top-level `text`. These utilities run through the standalone demo and tests. Node configuration, editor controls, runtime wiring, and node-specific input validation belong to the integration phase.
+Set a `mapping` node's `data` to a configuration from this guide. It maps the current workflow JSON and passes the resulting object to the next node. A workflow can map `http.body.title` or webhook `data.message` to `text` for the Text Transform node, or project a field for a following Condition. HTTP Request uses its own saved request body configuration.

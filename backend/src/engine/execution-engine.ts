@@ -1,5 +1,7 @@
 import { performance } from 'node:perf_hooks';
+import type { BranchPlanProgress, BranchPlanStep, ConditionDecision } from '../branching/branching.types';
 import type { WorkflowJsonValue } from '../db/workflow.types';
+import { mapFields } from '../mapping/map-fields';
 import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
 import { VerifiedWebhookEvent } from '../webhooks/webhook-event';
 import type { ExecutionError, ExecutionOptions, ExecutionResult, ExecutionTrigger, NodeExecutionResult } from './execution.types';
@@ -12,6 +14,13 @@ import { HttpRequestError } from './http/http-request.error';
 
 const timeoutReason = Symbol('execution timeout');
 const maxTimeoutMs = 2_147_483_647;
+
+type ActiveStep = Extract<BranchPlanStep, { kind: 'node' | 'condition' }>;
+type NodeRun =
+  | { result: Extract<NodeExecutionResult, { status: 'success' }>; next: BranchPlanProgress }
+  | { result: Exclude<NodeExecutionResult, { status: 'success' }>; next?: never };
+
+class MappingExecutionError extends Error {}
 
 function startTiming(started = performance.now()) {
   const startedAt = new Date().toISOString();
@@ -59,34 +68,58 @@ function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal:
       return executeDelay(input, node.data.durationMs, signal);
     case 'httpRequest':
       return executeHttpRequest(input, node.data, signal, deadline);
+    case 'mapping': {
+      const mapped = mapFields(input, node.data);
+      if (!mapped.ok) throw new MappingExecutionError(mapped.error.message);
+      return mapped.output;
+    }
+    case 'condition':
+      throw new Error('Condition nodes must be evaluated by the branch planner.');
   }
 }
 
 async function runNode(
+  step: ActiveStep,
   node: EngineWorkflowNode,
   input: WorkflowJsonValue,
   signal: AbortSignal,
   deadline: number | undefined,
   cancellationError: () => ExecutionError | undefined,
-): Promise<NodeExecutionResult> {
+): Promise<NodeRun> {
   const finish = startTiming();
   const details = {
     nodeId: node.id, nodeType: node.type, input,
     ...(node.type === 'httpRequest' && { httpRequest: { method: node.data.method, url: node.data.url } }),
   };
+  const failure = (status: 'failed' | 'cancelled', error: ExecutionError): NodeRun => ({
+    result: { ...details, status, error, ...finish() },
+  });
   try {
-    const output: WorkflowJsonValue = await executeNode(node, input, signal, deadline);
+    let output = input;
+    let next: BranchPlanStep;
+    let conditionDecision: ConditionDecision | undefined;
+    if (step.kind === 'condition') {
+      const evaluated = step.advance(input);
+      if (evaluated.kind !== 'error') conditionDecision = evaluated.decision;
+      next = evaluated;
+    } else {
+      output = await executeNode(node, input, signal, deadline);
+      next = step.advance();
+    }
     const error = cancellationError();
-    return error
-      ? { ...details, status: 'cancelled', error, ...finish() }
-      : { ...details, status: 'success', output, ...finish() };
+    if (error) return failure('cancelled', error);
+    if (next.kind === 'error') return failure('failed', { code: 'NODE_EXECUTION_FAILED', message: next.error.message });
+    return {
+      result: { ...details, status: 'success', output, ...finish(), ...(conditionDecision && { conditionDecision }) },
+      next,
+    };
   } catch (cause) {
     const cancelled = cancellationError();
     const error: ExecutionError = cancelled ?? (cause instanceof InvalidTransformInputError
       ? { code: 'INVALID_TRANSFORM_INPUT', message: cause.message }
-      : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError
+      : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError || cause instanceof MappingExecutionError
         ? cause.message : 'The node could not complete execution.' });
-    return { ...details, status: cancelled ? 'cancelled' : 'failed', error, ...finish() };
+    return failure(cancelled ? 'cancelled' : 'failed', error);
   }
 }
 
@@ -150,14 +183,17 @@ async function executeGraph(
       return stop('failed', { code: 'INVALID_INPUT', message: 'Workflow input must be JSON-compatible data.' });
     }
 
-    for (const node of validation.orderedNodes) {
+    let step: BranchPlanStep = validation.firstStep;
+    while (step.kind === 'node' || step.kind === 'condition') {
       const beforeNode = cancellationError();
       if (beforeNode) return stop('cancelled', beforeNode);
 
-      const result = await runNode(node, input, signal, deadline, cancellationError);
+      // The planner and node lookup share the same validated graph snapshot.
+      const { result, next } = await runNode(step, validation.nodeById.get(step.nodeId)!, input, signal, deadline, cancellationError);
       nodes.push(result);
-      if (result.status !== 'success') return stop(result.status, result.error);
+      if (next === undefined) return stop(result.status, result.error);
       input = result.output;
+      step = next;
     }
     return { status: 'success', output: input, nodes, ...finish() };
   } finally {
