@@ -11,7 +11,7 @@ import { eq, inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
 import * as mapper from '../db/execution-history.mapper';
-import { users, webhookDeliveries, webhookSigningKeys } from '../db/schema';
+import { leads, users, webhookDeliveries, webhookSigningKeys } from '../db/schema';
 import { decryptWebhookSecret } from '../webhooks/webhook-encryption';
 import { json, startTestServer } from './workflow-run.fixtures';
 
@@ -228,6 +228,48 @@ test('PostgreSQL webhook registration, signature verification, deduplication and
     ['hook', null], ['map', null], ['check', false], ['wait', null],
   ]);
   assert.doesNotMatch(JSON.stringify(branchedHistory), /redacted fixture|data\.message|another value/);
+  await t.test('stores one lead only for a verified delivery on the selected mapped branch', async () => {
+    const leadGraph = {
+      nodes: [
+        branched.nodes[0],
+        { id: 'map', type: 'mapping', position, data: {
+          mappings: [{ source: 'data.fullName', target: 'name' }, { source: 'data.address', target: 'email' },
+            { source: 'data.amount', target: 'budget' }], output: 'replace',
+        } },
+        { id: 'check', type: 'condition', position, data: { field: 'budget', operator: 'greaterThan', value: 0 } },
+        { id: 'lead', type: 'saveLead', position, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } },
+      ],
+      edges: [...branched.edges.slice(0, 2), { id: 'write', source: 'check', target: 'lead', sourceHandle: 'true' }],
+    };
+    assert.equal((await api(workflowPath, 'PATCH', leadGraph, owner)).status, 200);
+    const updated = await api(path, 'PATCH', { fields: { fullName: 'string', address: 'string', amount: 'number' } }, owner);
+    assert.equal(updated.status, 200);
+    const payload = (amount: number) => JSON.stringify({
+      type: policy.eventType, data: { fullName: 'Signed Lead Fixture', address: 'signed-lead@example.test', amount },
+    });
+    const raw = payload(9345.67);
+    assert.equal((await send({ 'Content-Type': 'application/json' }, raw)).status, 401);
+    assert.equal((await send(signed(replacement, payload(0)), payload(0))).status, 200);
+    const getLeads = () => db.select().from(leads).where(eq(leads.workflowId, workflowId));
+    assert.deepEqual(await getLeads(), []);
+    const headers = signed(replacement, raw);
+    const delivered = await Promise.all([send(headers, raw), send(headers, raw)]);
+    assert.deepEqual(delivered.map(response => response.status).sort(), [200, 202]);
+    const { executionId } = await delivered.find(response => response.status === 200)!.json() as { executionId: string };
+    const [lead, ...duplicates] = await getLeads();
+    assert.ok(lead);
+    assert.deepEqual(duplicates, []);
+    assert.equal(lead.userId, ids[0]);
+    assert.equal(lead.name, 'Signed Lead Fixture');
+    assert.equal(lead.email, 'signed-lead@example.test');
+    assert.equal(lead.budget, 9345.67);
+    const response = await api('/executions/' + executionId, 'GET', undefined, owner);
+    assert.equal(response.status, 200);
+    const detail = await response.json() as { steps: { nodeType: string; output: unknown }[] };
+    assert.deepEqual(detail.steps.map(step => step.nodeType), ['webhookTrigger', 'mapping', 'condition', 'saveLead']);
+    assert.deepEqual(detail.steps.at(-1)?.output, { type: 'object', redacted: true });
+    assert.doesNotMatch(JSON.stringify(detail), /Signed Lead Fixture|signed-lead@example|9345\.67/);
+  });
   assert.equal((await api(path, 'DELETE', undefined, owner)).status, 204);
   assert.equal((await send(signed(replacement))).status, 401);
   assert.equal((await api('/executions/' + completed.executionId, 'GET', undefined, owner)).status, 200);

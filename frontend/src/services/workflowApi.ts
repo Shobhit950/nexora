@@ -43,6 +43,7 @@ type WorkflowNodeSettings =
   | { type: 'delay'; data: { durationMs: number } }
   | { type: 'httpRequest'; data: HttpRequestConfig }
   | { type: 'mapping'; data: MappingConfig }
+  | { type: 'saveLead'; data: { namePath: string; emailPath: string; budgetPath: string } }
   | { type: 'condition'; data: ConditionDefinition };
 
 export type WorkflowNode = WorkflowNodeSettings & {

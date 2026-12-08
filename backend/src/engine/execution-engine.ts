@@ -8,6 +8,7 @@ import type { ExecutionError, ExecutionOptions, ExecutionResult, ExecutionTrigge
 import { executeDelay } from './executors/delay.executor';
 import { executeHttpRequest } from './executors/http-request.executor';
 import { executeManualTrigger } from './executors/manual-trigger.executor';
+import { executeSaveLead, SaveLeadError, type LeadWriter } from './executors/save-lead.executor';
 import { executeTransform, InvalidTransformInputError } from './executors/transform.executor';
 import { validateExecutionGraph } from './graph-validator';
 import { HttpRequestError } from './http/http-request.error';
@@ -56,7 +57,7 @@ function parseInput(input: unknown): WorkflowJsonValue | undefined {
   }
 }
 
-function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal, deadline: number | undefined) {
+function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal: AbortSignal, deadline: number | undefined, writeLead?: LeadWriter) {
   switch (node.type) {
     case 'manualTrigger':
       return executeManualTrigger(input);
@@ -68,6 +69,8 @@ function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal:
       return executeDelay(input, node.data.durationMs, signal);
     case 'httpRequest':
       return executeHttpRequest(input, node.data, signal, deadline);
+    case 'saveLead':
+      return executeSaveLead(input, node.data, writeLead, signal, deadline);
     case 'mapping': {
       const mapped = mapFields(input, node.data);
       if (!mapped.ok) throw new MappingExecutionError(mapped.error.message);
@@ -85,6 +88,7 @@ async function runNode(
   signal: AbortSignal,
   deadline: number | undefined,
   cancellationError: () => ExecutionError | undefined,
+  writeLead: LeadWriter | undefined,
 ): Promise<NodeRun> {
   const finish = startTiming();
   const details = {
@@ -103,7 +107,7 @@ async function runNode(
       if (evaluated.kind !== 'error') conditionDecision = evaluated.decision;
       next = evaluated;
     } else {
-      output = await executeNode(node, input, signal, deadline);
+      output = await executeNode(node, input, signal, deadline, writeLead);
       next = step.advance();
     }
     const error = cancellationError();
@@ -117,7 +121,7 @@ async function runNode(
     const cancelled = cancellationError();
     const error: ExecutionError = cancelled ?? (cause instanceof InvalidTransformInputError
       ? { code: 'INVALID_TRANSFORM_INPUT', message: cause.message }
-      : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError || cause instanceof MappingExecutionError
+      : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError || cause instanceof MappingExecutionError || cause instanceof SaveLeadError
         ? cause.message : 'The node could not complete execution.' });
     return failure(cancelled ? 'cancelled' : 'failed', error);
   }
@@ -130,16 +134,16 @@ export function executeWorkflow(graph: unknown, initialInput: unknown = null, op
 
 /** Run an event accepted by the webhook verification and delivery store. */
 export async function executeWebhookWorkflow(
-  graph: unknown, event: VerifiedWebhookEvent, signal?: AbortSignal,
+  graph: unknown, event: VerifiedWebhookEvent, signal?: AbortSignal, writeLead?: LeadWriter,
 ): Promise<ExecutionResult> {
-  const options = { timeoutMs: 5_000, ...(signal && { signal }) };
+  const options = { timeoutMs: 5_000, ...(signal && { signal }), ...(writeLead && { writeLead }) };
   return executeGraph(graph, VerifiedWebhookEvent.executionInput(event), options, 'webhookTrigger');
 }
 
 async function executeGraph(
   graph: unknown,
   initialInput: unknown,
-  { signal: externalSignal, timeoutMs, enableHttpRequest }: ExecutionOptions,
+  { signal: externalSignal, timeoutMs, enableHttpRequest, writeLead }: ExecutionOptions,
   triggerType: ExecutionTrigger,
 ): Promise<ExecutionResult> {
   const started = performance.now();
@@ -189,7 +193,7 @@ async function executeGraph(
       if (beforeNode) return stop('cancelled', beforeNode);
 
       // The planner and node lookup share the same validated graph snapshot.
-      const { result, next } = await runNode(step, validation.nodeById.get(step.nodeId)!, input, signal, deadline, cancellationError);
+      const { result, next } = await runNode(step, validation.nodeById.get(step.nodeId)!, input, signal, deadline, cancellationError, writeLead);
       nodes.push(result);
       if (next === undefined) return stop(result.status, result.error);
       input = result.output;

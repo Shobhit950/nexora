@@ -2,6 +2,7 @@ import type { ConditionDecision } from '../branching/branching.types';
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import type { HttpRequestConfig } from '../validators/http-request.schema';
 import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
+import type { LeadWriter } from './executors/save-lead.executor';
 
 export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
 
@@ -10,6 +11,8 @@ export type ExecutionOptions = {
   timeoutMs?: number;
   /** Enable the HTTP Request node for this engine run. */
   enableHttpRequest?: boolean;
+  /** Provided by a server-side entry point after resolving workflow ownership. */
+  writeLead?: LeadWriter;
 };
 
 export type GraphIssue = {

@@ -24,6 +24,63 @@ const linearGraph = {
   edges: [edge('transform', 'delay'), edge('start', 'transform')],
 };
 
+test('Save Lead validates configuration and input and only writes through an authorized execution context', async () => {
+  const saveLead = {
+    id: 'lead', type: 'saveLead', position,
+    data: { namePath: 'contact.name', emailPath: 'contact.email', budgetPath: 'amount' },
+  };
+  const graph = { nodes: [trigger, saveLead], edges: [edge('start', 'lead')] };
+  const input = { contact: { name: '  Customer  ', email: 'customer@example.test' }, amount: 0, extra: 'keep me' };
+  const id = '32971167-0a1c-4ec7-a1da-b1f518d7a939';
+  let writes = 0;
+  const writeLead = async (lead: unknown) => {
+    writes++;
+    assert.deepEqual(lead, { name: 'Customer', email: 'customer@example.test', budget: 0 });
+    return id;
+  };
+
+  const success = await executeWorkflow(graph, input, { writeLead });
+  assert.equal(success.status, 'success');
+  assert.deepEqual(success.output, { ...input, saveLead: { id, status: 'saved' } });
+  assert.equal((await executeWorkflow(graph, input)).status, 'failed');
+  assert.equal((await executeWorkflow(graph, input, { writeLead, signal: AbortSignal.abort() })).status, 'cancelled');
+  for (const amount of [-1, '0', Infinity, NaN]) {
+    assert.equal((await executeWorkflow(graph, { ...input, amount }, { writeLead })).status, 'failed');
+  }
+  for (const contact of [
+    { ...input.contact, name: 'x'.repeat(121) }, { ...input.contact, email: 'invalid' },
+    { ...input.contact, name: 'Bearer sample-credential' }, {},
+  ]) {
+    assert.equal((await executeWorkflow(graph, { ...input, contact }, { writeLead })).status, 'failed');
+  }
+  assert.equal((await executeWorkflow(graph, { ...input, extra: 'x'.repeat(131_072) }, { writeLead })).status, 'failed');
+  for (const data of [
+    { ...saveLead.data, userId: id }, { ...saveLead.data, namePath: 'constructor.name' },
+    { ...saveLead.data, namePath: 'contact.name\n' },
+  ]) {
+    const invalid = await executeWorkflow({ ...graph, nodes: [trigger, { ...saveLead, data }] }, input, { writeLead });
+    assert.ok(invalid.status === 'failed' && invalid.error.code === 'INVALID_GRAPH');
+  }
+  assert.equal(writes, 1);
+  const credentialSource = { ...saveLead, data: { ...saveLead.data, namePath: 'password' } };
+  assert.equal((await executeWorkflow({ ...graph, nodes: [trigger, credentialSource] },
+    { ...input, password: 'sample' }, { writeLead })).status, 'failed');
+  assert.equal(writes, 1);
+  const failure = await executeWorkflow(graph, input, {
+    writeLead: async () => { throw new Error('internal database details'); },
+  });
+  assert.ok(failure.status === 'failed');
+  assert.equal(failure.error.message, 'The node could not complete execution.');
+  const timeout = await executeWorkflow(graph, input, {
+    timeoutMs: 50,
+    writeLead: async (_lead, signal) => {
+      await setTimeout(500, undefined, { signal });
+      return id;
+    },
+  });
+  assert.ok(timeout.status === 'cancelled' && timeout.error.code === 'TIMEOUT');
+});
+
 const mapping = {
   id: 'mapping', type: 'mapping', position,
   data: { mappings: [{ source: 'order.text', target: 'text' }], output: 'replace' },

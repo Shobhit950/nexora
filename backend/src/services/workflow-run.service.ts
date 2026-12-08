@@ -3,6 +3,7 @@ import type { WorkflowJsonValue } from '../db/workflow.types';
 import { executeWorkflow } from '../engine/execution-engine';
 import type { ExecutionResult } from '../engine/execution.types';
 import { saveExecution } from './execution-history.service';
+import { workflowLeadWriter } from './lead.service';
 import { getWorkflow } from './workflow.service';
 
 const executionTimeoutMs = 5_000;
@@ -28,6 +29,7 @@ export async function runWorkflow(
     timeoutMs: executionTimeoutMs,
     signal,
     enableHttpRequest,
+    writeLead: workflowLeadWriter(workflow),
   });
   const report = { workflowId: workflow.id, workflowName: workflow.name, ...result };
   if (result.status === 'failed' && (

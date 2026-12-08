@@ -4,7 +4,7 @@ import { Dropdown } from '../Dropdown';
 import { HttpRequestSettings } from './HttpRequestSettings';
 import { WebhookSettings } from './WebhookSettings';
 import {
-  branchHandles, isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration, parseNodeSettings,
+  branchHandles, isValidConnection, MAX_EDGES, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, operations, parseDuration, parseNodeSettings, validLeadPath,
   type ConnectionEndpoints, type EditorGraph, type EditorNode, type NodeKind,
 } from './graph';
 import { WorkflowNodeIcon } from './WorkflowNodes';
@@ -125,6 +125,20 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
         )}
         {node.type === 'httpRequest' && <HttpRequestSettings key={'http-settings-' + node.id} draft={node.data} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
+        {node.type === 'saveLead' && <>
+          <p className="editor-panel-hint">Enter paths such as <code>data.email</code>. The budget field must contain a nonnegative number.</p>
+          {([['namePath', 'Name'], ['emailPath', 'Email'], ['budgetPath', 'Budget']] as const).map(([field, label]) => {
+            const id = inputId + '-' + field;
+            const invalid = !validLeadPath(node.data[field]);
+            return <div className="editor-field" key={field}>
+              <label htmlFor={id}>{label} source path</label>
+              <input id={id} value={node.data[field]} maxLength={256} spellCheck={false}
+                aria-invalid={invalid} aria-describedby={invalid ? id + '-error' : undefined} onBlur={onFinishEdit}
+                onChange={event => onUpdate({ ...node, data: { ...node.data, [field]: event.target.value } }, id)} />
+              {invalid && <p id={id + '-error'} className="editor-field-error">Enter a valid source field path.</p>}
+            </div>;
+          })}
+        </>}
         {(node.type === 'mapping' || node.type === 'condition') && <div className="editor-field">
           <label htmlFor={inputId}>{nodeCatalog[node.type].label} configuration (JSON)</label>
           <textarea id={inputId} rows={8} spellCheck={false} value={node.data.json} aria-describedby={inputId + '-hint'}
