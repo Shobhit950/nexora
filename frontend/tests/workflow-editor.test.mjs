@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import react from '@vitejs/plugin-react';
+import { JSDOM } from 'jsdom';
+import { act, createElement } from 'react';
 import { createServer } from 'vite';
 
 const server = await createServer({
   configFile: false,
+  plugins: [react()],
   server: { middlewareMode: true, ws: false, watch: null },
 });
 after(() => server.close());
@@ -12,6 +16,8 @@ const folder = '/src/components/workflow-editor/';
 const { createNode, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
 const { emailSettingsErrors } = await server.ssrLoadModule(folder + 'sendEmailDraft.ts');
 const { graphHistoryReducer } = await server.ssrLoadModule(folder + 'useGraphHistory.ts');
+const { NodeInspector } = await server.ssrLoadModule(folder + 'WorkflowPanels.tsx');
+const { InspectorTabs } = await server.ssrLoadModule(folder + 'EditorDock.tsx');
 
 const data = { recipientPath: 'contact.email', subject: 'Hi {{contact.name}}', text: 'Lead {{saveLead.id}}\nThanks!' };
 
@@ -65,4 +71,90 @@ test('grouped Send Email settings edits undo and redo together', () => {
   assert.deepEqual(state.present.graph.nodes[1].data, data);
   state = graphHistoryReducer(state, { type: 'redo' });
   assert.deepEqual(state.present.graph.nodes[1].data, { ...data, subject: 'New subject' });
+});
+
+async function mountInspector(t, graph) {
+  const { window } = new JSDOM('<main></main>');
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import('react-dom/client');
+  const container = window.document.querySelector('main');
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const key of Object.keys(globals)) delete globalThis[key];
+  });
+  const noop = () => {};
+  const render = () => root.render(createElement(InspectorTabs, {
+    tab: 'settings', onChange: noop, results: null,
+    settings: createElement(NodeInspector, {
+      graph, workflowId: 'workflow', dirty: false, onConnect: noop, onRemove: noop, onFinishEdit: noop,
+      onUpdate: updated => {
+        graph = { ...graph, nodes: graph.nodes.map(node => node.id === updated.id ? updated : node) };
+        render();
+      },
+    }),
+  }));
+  return {
+    container,
+    select: id => act(() => {
+      graph = { ...graph, nodes: graph.nodes.map(node => ({ ...node, selected: node.id === id })) };
+      render();
+    }),
+    edit: (control, value) => act(() => {
+      const prototype = Object.getPrototypeOf(control);
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(control, value);
+      control.dispatchEvent(new window.Event('input', { bubbles: true }));
+    }),
+  };
+}
+
+const emailLabels = ['Recipient source path', 'Subject template', 'Plain-text body template'];
+const leadLabels = ['Name source path', 'Email source path', 'Budget source path'];
+const settingLabels = container => [...container.querySelectorAll('.editor-inspector .editor-field > label')].map(label => label.textContent);
+
+test('the mounted inspector shows one set of fields for the current selection', async t => {
+  const warnings = [];
+  t.mock.method(console, 'error', (...args) => warnings.push(args.join(' ')));
+  const graph = emailGraph();
+  const [manual, email] = graph.nodes;
+  const lead = createNode('saveLead', { x: 400, y: 0 });
+  const secondEmail = createNode('sendEmail', { x: 600, y: 0 });
+  graph.nodes.push(lead, secondEmail);
+  // The Send Email node has available connection targets, so Connections also renders.
+  const { container, select } = await mountInspector(t, graph);
+  for (const [node, labels] of [
+    [email, emailLabels], [manual, []], [email, emailLabels], [lead, leadLabels],
+    [secondEmail, emailLabels], [email, emailLabels], [lead, leadLabels],
+  ]) {
+    await select(node.id);
+    assert.deepEqual(settingLabels(container), labels, `Fields for ${node.type}`);
+    assert.equal(container.querySelector('.editor-settings-node strong')?.textContent, nodeCatalog[node.type].label);
+    assert.equal(container.textContent.includes('starting point for a manually triggered workflow'), node.type === 'manualTrigger');
+  }
+  await select(undefined);
+  assert.deepEqual(settingLabels(container), []);
+  assert.deepEqual(warnings, []);
+});
+
+test('email values survive switching nodes and corrected templates clear visible errors', async t => {
+  const graph = emailGraph();
+  const [manual, email] = graph.nodes;
+  email.data = { ...email.data, subject: '', text: '{{name()}}' };
+  const { container, select, edit } = await mountInspector(t, graph);
+  const controls = () => [...container.querySelectorAll('.editor-inspector input, .editor-inspector textarea')];
+
+  await select(email.id);
+  assert.equal(container.querySelectorAll('.editor-field-error').length, 2);
+  await edit(controls()[1], data.subject);
+  assert.equal(container.querySelectorAll('.editor-field-error').length, 1);
+  await edit(controls()[2], data.text);
+  assert.equal(container.querySelectorAll('.editor-field-error').length, 0);
+
+  await select(manual.id);
+  assert.deepEqual(settingLabels(container), []);
+  await select(email.id);
+  assert.deepEqual(controls().map(control => control.value), [data.recipientPath, data.subject, data.text]);
+  assert.ok(controls().every(control => control.getAttribute('aria-invalid') === 'false'));
 });

@@ -1,5 +1,5 @@
 ﻿import { ArrowRight, CircleDot, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { useId, useState } from 'react';
+import { Fragment, useId, useState } from 'react';
 import { Dropdown } from '../Dropdown';
 import { HttpRequestSettings } from './HttpRequestSettings';
 import { SendEmailSettings } from './SendEmailSettings';
@@ -96,7 +96,7 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
   return (
     <section className="editor-panel editor-inspector" aria-labelledby="editor-settings-title">
       <div className="editor-panel-header"><h2 id="editor-settings-title">Settings</h2><SlidersHorizontal size={16} aria-hidden="true" /></div>
-      {node ? <>
+      {node ? <Fragment key={node.id}>
         <div className="editor-settings-node">
           <WorkflowNodeIcon kind={node.type} />
           <div><strong>{nodeCatalog[node.type].label}</strong><small>Node {graph.nodes.indexOf(node) + 1}</small></div>
@@ -124,9 +124,9 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
             </p>
           </div>
         )}
-        {node.type === 'httpRequest' && <HttpRequestSettings key={'http-settings-' + node.id} draft={node.data} onFinishEdit={onFinishEdit}
+        {node.type === 'httpRequest' && <HttpRequestSettings draft={node.data} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
-        {node.type === 'sendEmail' && <SendEmailSettings key={node.id} data={node.data} onFinishEdit={onFinishEdit}
+        {node.type === 'sendEmail' && <SendEmailSettings data={node.data} onFinishEdit={onFinishEdit}
           onChange={(field, value) => onUpdate({ ...node, data: { ...node.data, [field]: value } }, 'email-' + node.id + '-' + field)} />}
         {node.type === 'saveLead' && <>
           <p className="editor-panel-hint">Enter paths such as <code>data.email</code>. The budget field must contain a nonnegative number.</p>
@@ -152,8 +152,8 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
               : 'Compare a field or group conditions with AND or OR. An unconnected selected output ends the run.')}
           </p>
         </div>}
-        <Connections key={node.id} node={node} graph={graph} onConnect={onConnect} />
-      </> : edge ? (
+        <Connections node={node} graph={graph} onConnect={onConnect} />
+      </Fragment> : edge ? (
         <p className="editor-panel-hint">{edge.sourceHandle ? `Condition output ${edge.sourceHandle}.` : 'Connection selected.'} Use the button below to remove it.</p>
       ) : count ? (
         <p className="editor-panel-hint">{count} items selected. Select one node to edit its settings.</p>
