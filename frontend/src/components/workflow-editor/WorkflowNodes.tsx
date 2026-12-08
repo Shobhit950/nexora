@@ -1,10 +1,10 @@
 ﻿import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { CaseSensitive, Check, CircleAlert, CircleMinus, Globe, Timer, Webhook, Zap } from 'lucide-react';
+import { CaseSensitive, Check, CircleAlert, CircleMinus, GitBranch, Globe, ListTree, Timer, Webhook, Zap } from 'lucide-react';
 import { memo, useContext } from 'react';
 import { CanvasExecutionContext, runStatusLabel } from './executionPresentation';
-import { isTrigger, nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
+import { branchHandles, isTrigger, nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
 
-const icons = { manualTrigger: Zap, webhookTrigger: Webhook, transform: CaseSensitive, delay: Timer, httpRequest: Globe };
+const icons = { manualTrigger: Zap, webhookTrigger: Webhook, transform: CaseSensitive, delay: Timer, httpRequest: Globe, mapping: ListTree, condition: GitBranch };
 const number = new Intl.NumberFormat();
 const statusIcons = { success: Check, failed: CircleAlert, cancelled: CircleMinus };
 
@@ -20,10 +20,11 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
   const StatusIcon = status ? statusIcons[status] : null;
   const { label, description } = nodeCatalog[type];
   const duration = type === 'delay' ? parseDuration(data.durationMs) : null;
-  const detail = isTrigger(type) ? description
+  const detail = type === 'condition' ? null
     : type === 'transform' ? 'Operation: ' + data.operation
       : type === 'httpRequest' ? data.method + ' · ' + (data.url.trim().replace(/^https?:\/\//i, '') || 'Set a URL')
-      : duration === null ? 'Set a valid duration' : number.format(duration) + ' ms';
+    : type === 'delay' ? duration === null ? 'Set a valid duration' : number.format(duration) + ' ms'
+    : description;
 
   return (
     <div className="editor-node-card" data-kind={type} data-selected={Boolean(selected)} data-run-status={status}>
@@ -31,13 +32,20 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
       <Handle type="target" position={Position.Left} isConnectable={isConnectable && !isTrigger(type)}
         className={isTrigger(type) ? 'editor-legacy-handle' : undefined} aria-label={label + ' input'} />
       <WorkflowNodeIcon kind={type} />
-      <div className="editor-node-label"><strong>{label}</strong><span title={type === 'httpRequest' ? detail : undefined}>{detail}</span></div>
+      <div className="editor-node-label"><strong>{label}</strong>{detail && <span title={type === 'httpRequest' ? detail : undefined}>{detail}</span>}</div>
       {status && StatusIcon && <button type="button" className="editor-node-run-status nodrag nopan"
         aria-label={label + ' ' + runStatusLabel[status].toLowerCase() + '. Inspect result'}
         onClick={event => { event.stopPropagation(); execution?.inspect(id); }}>
         <StatusIcon size={14} aria-hidden="true" />
       </button>}
-      <Handle type="source" position={Position.Right} isConnectable={isConnectable} aria-label={label + ' output'} />
+      {type === 'condition' ? branchHandles.map(branch => {
+        const top = branch === 'true' ? '28%' : '72%';
+        return <span key={branch}>
+          <span className="editor-branch-label" style={{ top }}>{branch}</span>
+          <Handle id={branch} type="source" position={Position.Right} style={{ top }} isConnectable={isConnectable}
+            aria-label={branch + ' output'} />
+        </span>;
+      }) : <Handle type="source" position={Position.Right} isConnectable={isConnectable} aria-label={label + ' output'} />}
     </div>
   );
 });

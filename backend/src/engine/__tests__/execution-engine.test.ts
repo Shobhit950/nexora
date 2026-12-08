@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import type { WorkflowEdge } from '../../db/workflow.types';
-import type { ConfiguredWorkflowNode } from '../../validators/workflow-graph.schema';
+import { savedWorkflowNodesSchema, type ConfiguredWorkflowNode } from '../../validators/workflow-graph.schema';
 import { executeWorkflow } from '../execution-engine';
 import type { ExecutionResult, GraphIssue } from '../execution.types';
 
@@ -23,6 +23,135 @@ const linearGraph = {
   nodes: [delay, transform, trigger],
   edges: [edge('transform', 'delay'), edge('start', 'transform')],
 };
+
+const mapping = {
+  id: 'mapping', type: 'mapping', position,
+  data: { mappings: [{ source: 'order.text', target: 'text' }], output: 'replace' },
+};
+const condition = {
+  id: 'decision', type: 'condition', position,
+  data: { field: 'text', operator: 'equals', value: 'route me' },
+};
+const trueEdge = { ...edge(condition.id, transform.id), sourceHandle: 'true' };
+const falseEdge = { ...edge(condition.id, delay.id), sourceHandle: 'false' };
+const branchingGraph = {
+  nodes: [delay, condition, mapping, transform, trigger],
+  edges: [falseEdge, edge(mapping.id, condition.id), trueEdge, edge(trigger.id, mapping.id)],
+};
+
+test('runs the selected branch against Mapping output and passes Condition data through', async () => {
+  for (const [text, selected, expected] of [
+    ['route me', trueEdge, 'ROUTE ME'], ['other route', falseEdge, 'other route'],
+  ] as const) {
+    const input = Object.freeze({ order: Object.freeze({ text }), text: 'different initial text' });
+    const result = await executeWorkflow(branchingGraph, input);
+    assert.equal(result.status, 'success');
+    assert.deepEqual(result.output, { text: expected });
+    assert.deepEqual(result.nodes.map(node => node.nodeId), [trigger.id, mapping.id, condition.id, selected.target]);
+    const mapped = result.nodes[1];
+    const evaluated = result.nodes[2];
+    assert.ok(mapped?.status === 'success' && evaluated?.status === 'success');
+    assert.deepEqual(mapped.output, { text });
+    assert.strictEqual(mapped.output, evaluated.input);
+    assert.strictEqual(evaluated.input, evaluated.output);
+    assert.deepEqual(evaluated.conditionDecision, {
+      nodeId: condition.id, result: selected === trueEdge, branch: selected.sourceHandle,
+      selectedEdge: { edgeId: selected.id, targetNodeId: selected.target },
+    });
+    assert.deepEqual(input, { order: { text }, text: 'different initial text' });
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+  }
+});
+
+test('applies default merge mapping to a snapshot and respects missing-field policies', async () => {
+  const source = Object.freeze({ a: Object.freeze([{ label: 'source' }]), nested: Object.freeze({ keep: true }) });
+  const graph = {
+    nodes: [trigger, { ...mapping, data: { mappings: [
+      { source: 'a[0].label', target: 'nested.copied' }, { source: 'missing', target: 'omitted' },
+    ], onMissing: 'skip' } }], edges: [edge(trigger.id, mapping.id)],
+  };
+  const result = await executeWorkflow(graph, source);
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.output, { a: [{ label: 'source' }], nested: { keep: true, copied: 'source' } });
+  assert.deepEqual(source.nested, { keep: true });
+  const failed = await executeWorkflow(branchingGraph, { privateValue: 'mapping-sensitive-fixture' });
+  assert.ok(failed.status === 'failed' && failed.error.code === 'NODE_EXECUTION_FAILED');
+  assert.deepEqual(failed.nodes.map(node => node.nodeId), [trigger.id, mapping.id]);
+  assert.doesNotMatch(JSON.stringify(failed.error), /mapping-sensitive-fixture|order.text/);
+});
+
+test('finishes at a Condition when the selected edge is absent', async () => {
+  const graph = { nodes: [trigger, condition, transform], edges: [edge(trigger.id, condition.id), trueEdge] };
+  const result = await executeWorkflow(graph, { text: 'other route' });
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.output, { text: 'other route' });
+  assert.deepEqual(result.nodes.map(node => node.nodeId), [trigger.id, condition.id]);
+  const last = result.nodes.at(-1);
+  assert.equal(last?.status, 'success');
+  assert.deepEqual(last.conditionDecision, { nodeId: condition.id, result: false, branch: 'false', selectedEdge: null });
+});
+
+test('fails a Condition with a missing field or wrong type without following either edge', async () => {
+  const graph = { nodes: [trigger, condition, transform, delay], edges: [edge(trigger.id, condition.id), trueEdge, falseEdge] };
+  for (const input of [{ privateValue: 'condition-sensitive-fixture' }, { text: { value: 'condition-sensitive-fixture' } }]) {
+    const result = await executeWorkflow(graph, input);
+    assert.ok(result.status === 'failed' && result.error.code === 'NODE_EXECUTION_FAILED');
+    assert.deepEqual(result.nodes.map(node => [node.nodeId, node.status]), [[trigger.id, 'success'], [condition.id, 'failed']]);
+    assert.doesNotMatch(JSON.stringify(result.error), /condition-sensitive-fixture|route me/);
+  }
+});
+
+test('evaluates nested Conditions against the selected executor output and skips the other subtree', async () => {
+  const nested = { ...condition, id: 'after-transform', data: { field: 'text', operator: 'equals', value: 'ROUTE ME' } };
+  const excluded = { ...condition, id: 'unselected', data: { field: 'unavailable', operator: 'equals', value: true } };
+  const graph = {
+    nodes: [...branchingGraph.nodes, nested, excluded],
+    edges: [...branchingGraph.edges.filter(route => route !== falseEdge),
+      { ...falseEdge, target: excluded.id }, edge(transform.id, nested.id),
+      { ...edge(nested.id, delay.id), sourceHandle: 'true' },
+    ],
+  };
+  const result = await executeWorkflow(graph, { order: { text: 'route me' } });
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.nodes.map(node => node.nodeId), [trigger.id, mapping.id, condition.id, transform.id, nested.id, delay.id]);
+  assert.deepEqual(result.nodes.flatMap(node => node.status === 'success' && node.conditionDecision
+    ? [node.conditionDecision.branch] : []), ['true', 'true']);
+});
+
+test('aborts the selected delay and preserves the preceding decision in the partial report', async () => {
+  const abort = new AbortController();
+  const graph = { ...branchingGraph, nodes: branchingGraph.nodes.map(node => node.id === delay.id
+    ? { ...delay, data: { durationMs: 60_000 } } : node) };
+  const pending = executeWorkflow(graph, { order: { text: 'other route' } }, { signal: abort.signal, timeoutMs: 1_000 });
+  await setTimeout(5);
+  abort.abort('private abort reason');
+  const result = await pending;
+  assert.ok(result.status === 'cancelled' && result.error.code === 'ABORTED');
+  assert.deepEqual(result.nodes.map(node => [node.nodeId, node.status]), [
+    [trigger.id, 'success'], [mapping.id, 'success'], [condition.id, 'success'], [delay.id, 'cancelled'],
+  ]);
+  const decided = result.nodes[2];
+  assert.ok(decided?.status === 'success' && decided.conditionDecision?.result === false);
+  assert.doesNotMatch(JSON.stringify(result.error), /private abort reason/);
+});
+
+test('shares strict Mapping and Condition configuration schemas with saved workflows', async () => {
+  const invalidNodes = [
+    { ...mapping, data: { ...mapping.data, unexpected: 'private configuration' } },
+    { ...mapping, data: { mappings: [{ source: '$', target: 'nested.__proto__.value' }] } },
+    { ...condition, data: { ...condition.data, value: ['invalid'] } },
+    { ...condition, data: { field: 'constructor.value', operator: 'exists' } },
+  ];
+  assert.equal(savedWorkflowNodesSchema.safeParse(branchingGraph.nodes).success, true);
+  for (const node of invalidNodes) {
+    const graph = { nodes: branchingGraph.nodes.map(original => original.id === node.id ? node : original), edges: branchingGraph.edges };
+    assert.equal(savedWorkflowNodesSchema.safeParse(graph.nodes).success, false);
+    const result = await executeWorkflow(graph, { order: { text: 'other route' } });
+    assert.ok(result.status === 'failed' && result.error.code === 'INVALID_GRAPH');
+    assert.deepEqual(result.nodes, []);
+    assert.doesNotMatch(JSON.stringify(result.error), /private configuration|__proto__|constructor.value/);
+  }
+});
 
 function assertTiming(timing: Pick<ExecutionResult, 'startedAt' | 'finishedAt' | 'durationMs'>) {
   assert.equal(new Date(timing.startedAt).toISOString(), timing.startedAt);
@@ -90,6 +219,20 @@ test('supports a trigger-only graph, default input, and all JSON data types', as
 });
 
 const invalidGraphs: { label: string; graph: unknown; issue: GraphIssue['code'] }[] = [
+  { label: 'a duplicate Condition branch handle', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route === falseEdge ? { ...route, sourceHandle: 'true' } : route) }, issue: 'BRANCHING' },
+  { label: 'a missing Condition branch handle', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route === falseEdge ? { ...route, sourceHandle: null } : route) }, issue: 'INVALID_EDGE_HANDLE' },
+  { label: 'an unrecognized Condition branch handle', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route === falseEdge ? { ...route, sourceHandle: 'otherwise' } : route) }, issue: 'INVALID_EDGE_HANDLE' },
+  { label: 'a branch handle on an ordinary node', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route.source === mapping.id ? { ...route, sourceHandle: 'false' } : route) }, issue: 'INVALID_EDGE_HANDLE' },
+  { label: 'a malformed target handle', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route === falseEdge ? { ...route, targetHandle: 'bad handle' } : route) }, issue: 'INVALID_CONFIGURATION' },
+  { label: 'two branches joining at one target', graph: { ...branchingGraph, edges: branchingGraph.edges.map(route =>
+    route === falseEdge ? { ...route, target: trueEdge.target } : route) }, issue: 'MERGING' },
+  { label: 'a cycle along a Condition branch', graph: { ...branchingGraph, edges: [...branchingGraph.edges,
+    edge(delay.id, trigger.id)] }, issue: 'CYCLE' },
   { label: 'missing manual trigger', graph: { nodes: [transform], edges: [] }, issue: 'TRIGGER_COUNT' },
   { label: 'multiple manual triggers', graph: { nodes: [trigger, { ...trigger, id: 'other' }], edges: [] }, issue: 'TRIGGER_COUNT' },
   { label: 'duplicate node IDs', graph: { nodes: [trigger, { ...transform, id: 'start' }], edges: [] }, issue: 'DUPLICATE_NODE_ID' },

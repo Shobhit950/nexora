@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import { conditionConfigSchema } from '../conditions/condition.schema';
 import type { WorkflowEdge } from '../db/workflow.types';
+import { validateMappingJson } from '../mapping/mapping-json';
+import { mappingConfigSchema, maxMappingConfigurationBytes, type MappingConfig } from '../mapping/mapping.schema';
 import { httpRequestConfigSchema } from './http-request.schema';
 
 const graphId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/);
@@ -8,6 +11,14 @@ const nodeFields = {
   id: graphId,
   position: z.strictObject({ x: coordinate, y: coordinate }),
 };
+
+export const conditionNodeSchema = z.strictObject({ ...nodeFields, type: z.literal('condition'), data: conditionConfigSchema });
+const mappingNodeSchema = z.strictObject({
+  ...nodeFields,
+  type: z.literal('mapping'),
+  data: z.custom<MappingConfig>(value => validateMappingJson(value, maxMappingConfigurationBytes) === undefined,
+    'Mapping configuration must be safe JSON of at most 32 KiB.').pipe(mappingConfigSchema),
+});
 
 // Only allow specific non-secret settings. New node types need an explicit schema.
 const nodeSchema = z.discriminatedUnion('type', [
@@ -22,6 +33,8 @@ const nodeSchema = z.discriminatedUnion('type', [
     type: z.literal('delay'),
     data: z.strictObject({ durationMs: z.number().int().min(1).max(60_000) }),
   }),
+  mappingNodeSchema,
+  conditionNodeSchema,
 ]);
 
 const edgeSchema = z.strictObject({

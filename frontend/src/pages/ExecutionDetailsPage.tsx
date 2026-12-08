@@ -40,6 +40,7 @@ function StepDetails({ step }: { step: ExecutionStep }) {
         </summary>
         <div className="history-step-body">
           <ExecutionError code={step.errorCode} message={step.errorMessage} />
+          {typeof step.conditionResult === 'boolean' && <p>Condition evaluated to {String(step.conditionResult)}.</p>}
           <PayloadMetadata input={step.input} output={step.output} />
         </div>
       </details>

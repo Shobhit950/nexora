@@ -11,13 +11,15 @@
 }
 ```
 
-The API accepts uncompressed JSON bodies up to 16 KiB and limits nesting within `input` to 24 levels. Only JSON-compatible values and safe object keys are allowed. For graphs with a Text Transform node, supply a string at `input.text`. Other input fields are passed through the built-in nodes. Graphs without a Text Transform can accept any permitted JSON value, including `null`. The runner gets its user identity from the JWT and its graph from PostgreSQL.
+The API accepts uncompressed JSON bodies up to 16 KiB and limits nesting within `input` to 24 levels. Only JSON-compatible values and safe object keys are allowed. Text Transform reads a string at `text` from the current workflow value. Mapping can produce that field from another path. The runner gets its user identity from the JWT and its graph from PostgreSQL.
 
-The lookup matches the workflow UUID and authenticated user UUID in the same PostgreSQL query. The engine receives the saved JSONB nodes and edges after the lookup completes. It validates the graph and runs the nodes in edge order. Draft status is compatible with manual execution. The engine runs outside the transaction used to save history.
+The lookup matches the workflow UUID and authenticated user UUID in the same PostgreSQL query. The engine receives the saved JSONB nodes and edges after the lookup completes. It validates the graph and runs the selected nodes in edge order. Draft status is compatible with manual execution. The engine runs outside the transaction used to save history. See [Mapping](DYNAMIC_DATA_MAPPING.md) and [Condition branching](BRANCHING_GRAPH_PLANNER.md) for the node settings and branch rules.
 
 ## Response
 
 An execution report includes `workflowId`, `workflowName`, `status`, `startedAt`, `finishedAt`, `durationMs`, `output`, and an ordered `nodes` array. Overall and per-node statuses are `success`, `failed`, or `cancelled`. Timestamps are UTC ISO 8601 strings. A failed or cancelled report has a null final output and an `error` with a stable code and message. Node results include input and timing, plus output on success or an error on failure.
+
+A successful Condition step also includes `conditionDecision` with `nodeId`, boolean `result`, `branch` (`"true"` or `"false"`), and `selectedEdge`. The edge has `edgeId` and `targetNodeId`, or is null when the selected output ends the workflow. This metadata is available in partial reports if a later step fails or is cancelled. Mapping and Condition failures use `NODE_EXECUTION_FAILED` with a safe message.
 
 The report includes `executionId` after its history record commits. Pre-execution validation failures are excluded from history. If a timeout report cannot be saved, the HTTP 504 response includes `historyError` alongside the partial report.
 
@@ -64,12 +66,12 @@ Start the backend against the local PostgreSQL database with the existing migrat
 
 Run these from `backend`.
 
-- `npm test` builds the backend and runs the Phase 3A engine tests and HTTP tests with a mocked database lookup. It uses the real JWT middleware and execution engine.
+- `npm test` builds the backend and runs the database-independent engine, HTTP, webhook, mapping, condition, planner, and history tests. The workflow API tests use the real JWT middleware and engine with mocked persistence.
 - `npm run test:integration` requires the configured, migrated development PostgreSQL database. It creates isolated test accounts, verifies workflow execution, history, analytics, ownership and session routes, and removes its fixtures.
 
 ## Execution history storage
 
-Migration `0002_add_execution_history.sql` defines the storage for completed execution reports. The run endpoint persists the execution row and its ordered steps together in one transaction.
+Migration `0002_add_execution_history.sql` defines the storage for completed execution reports. Migration `0004_add_condition_result.sql` adds the nullable decision field. The run endpoint persists the execution row and its ordered steps together in one transaction.
 
 | Execution field | Purpose |
 | --- | --- |
@@ -88,6 +90,7 @@ Migration `0002_add_execution_history.sql` defines the storage for completed exe
 | --- | --- |
 | `id`, `executionId` | Database-generated step UUID and required parent run UUID. Deleting the run deletes its steps. |
 | `nodeId`, `nodeType` | Identify the node that ran and the executor used. |
+| `conditionResult` | The boolean outcome for a successful Condition step. Null for other steps and earlier records. |
 | `stepOrder` | Zero-based position in the engine report. Unique within a run. |
 | `status`, `input`, `output` | Node outcome and redacted JSONB markers. Output is SQL null when the step failed or was cancelled. |
 | `errorCode`, `errorMessage` | Safe error details for unsuccessful steps. |

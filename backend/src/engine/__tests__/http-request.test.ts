@@ -116,6 +116,32 @@ test('offline demo runs Manual Trigger → HTTP Request → Transform with JSON 
   t.diagnostic('Final output from the synthetic response: ' + JSON.stringify(result.output));
 });
 
+test('routes on actual HTTP output and makes no request on the unselected branch', async t => {
+  const connection = mockWire(t, socket => send(socket, 200, '{"accepted":true}'));
+  const { nodes, edges } = graph();
+  const position = { x: 0, y: 0 };
+  const input = { text: 'passed', http: { body: { accepted: false } } };
+  const result = await executeWorkflow({
+    nodes: [...nodes,
+      { id: 'decide', type: 'condition', position, data: { field: 'http.body.accepted', operator: 'equals', value: true } },
+      { id: 'transform', type: 'transform', position, data: { operation: 'uppercase' } },
+      { id: 'skipped', type: 'httpRequest', position, data: { ...config, url: 'http://example.com/unselected' } },
+    ],
+    edges: [...edges,
+      { id: 'after-request', source: 'request', target: 'decide' },
+      { id: 'yes', source: 'decide', target: 'transform', sourceHandle: 'true' },
+      { id: 'no', source: 'decide', target: 'skipped', sourceHandle: 'false' },
+    ],
+  }, input, { enableHttpRequest: true });
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.nodes.map(node => node.nodeId), ['start', 'request', 'decide', 'transform']);
+  assert.deepEqual(result.output, {
+    text: 'PASSED', http: { status: 200, ok: true, headers: { 'content-type': 'application/json', 'content-language': 'en' }, body: { accepted: true } },
+  });
+  assert.equal(connection.sockets.length, 1);
+  assert.doesNotMatch(connection.wire(), /unselected/);
+});
+
 test('POST sends JSON bytes and only allowed caller headers', async t => {
   const connection = mockWire(t, socket => send(socket, 201, '{"saved":true}', 'application/example+json'));
   const result = await request({

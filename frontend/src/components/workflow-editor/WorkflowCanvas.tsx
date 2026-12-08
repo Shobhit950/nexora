@@ -12,7 +12,10 @@ import {
 } from './graph';
 import { WorkflowNodeCard } from './WorkflowNodes';
 
-const nodeTypes = { manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard, delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard };
+const nodeTypes = {
+  manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
+  delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard, mapping: WorkflowNodeCard, condition: WorkflowNodeCard,
+};
 const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 17, height: 17, color: '#a984df' } };
 const extent: [[number, number], [number, number]] = [[-MAX_COORDINATE, -MAX_COORDINATE], [MAX_COORDINATE, MAX_COORDINATE]];
 const fitOptions = { padding: .24, maxZoom: 1 };
@@ -86,7 +89,8 @@ export function WorkflowCanvas({ canvasRef, graph, snap, onAddTrigger, onAdd, on
       const fromSource = state.fromHandle?.type === 'source';
       const source = fromSource ? state.fromNode.id : state.toNode.id;
       const target = fromSource ? state.toNode.id : state.fromNode.id;
-      const error = connectionError({ source, target }, graph);
+      const sourceHandle = (fromSource ? state.fromHandle : state.toHandle)?.id ?? null;
+      const error = connectionError({ source, target, sourceHandle }, graph);
       if (error) {
         setConnectionFeedback(error);
         return;

@@ -158,6 +158,7 @@ function HttpResult({ node }: { node: RunNodeResult }) {
 
 function NodeResult({ node, id }: { node: RunNodeResult; id: string }) {
   const [expanded, setExpanded] = useState(false);
+  const decision = node.status === 'success' ? node.conditionDecision : undefined;
   return (
     <li data-run-status={node.status}>
       <details id={id} onToggle={event => setExpanded(event.currentTarget.open)}>
@@ -169,6 +170,7 @@ function NodeResult({ node, id }: { node: RunNodeResult; id: string }) {
         {expanded && <div className="editor-run-step-body">
           <p className="editor-run-node-id">Node ID <code>{node.nodeId}</code></p>
           {node.nodeType === 'httpRequest' && <HttpResult node={node} />}
+          {decision && <p>{decision.result ? 'True' : 'False'} branch{decision.selectedEdge ? ' selected.' : ' ended the run.'}</p>}
           <details className="editor-run-data"><summary>Input JSON</summary><Output label="Node input" value={node.input} /></details>
           {node.status === 'success'
             ? <details className="editor-run-data"><summary>Output JSON</summary><Output label="Node output" value={node.output} allowCopy /></details>

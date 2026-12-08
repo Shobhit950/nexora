@@ -256,6 +256,33 @@ test('keeps the trigger outside manual runs, with or without HTTP opt-in', async
   assert.deepEqual(result.output, { text: 'manual input' });
 });
 
+test('runs Mapping and Condition on a verified event and excludes HTTP anywhere in a webhook graph', async () => {
+  const accepted = await VerifiedWebhookEvent.accept(request(), options, new InMemoryWebhookDeliveryStore());
+  const mapping = { ...trigger, id: 'project', type: 'mapping', data: {
+    mappings: [{ source: 'data.count', target: 'count' }], output: 'replace',
+  } };
+  const condition = { ...trigger, id: 'decide', type: 'condition', data: { field: 'count', operator: 'equals', value: 2 } };
+  const skipped = { ...trigger, id: 'skipped', type: 'transform', data: { operation: 'uppercase' } };
+  const branching = {
+    nodes: [trigger, mapping, condition, delay, skipped],
+    edges: [
+      { id: 'project-input', source: trigger.id, target: mapping.id },
+      { id: 'decide-count', source: mapping.id, target: condition.id },
+      { id: 'yes', source: condition.id, target: delay.id, sourceHandle: 'true' },
+      { id: 'no', source: condition.id, target: skipped.id, sourceHandle: 'false' },
+    ],
+  };
+  const result = await executeWebhookWorkflow(branching, accepted);
+  assert.equal(result.status, 'success');
+  assert.deepEqual(result.output, { count: 2 });
+  assert.deepEqual(result.nodes.map(node => node.nodeId), [trigger.id, mapping.id, condition.id, delay.id]);
+  const rejected = await executeWebhookWorkflow({ ...branching, nodes: [trigger, mapping, condition, delay,
+    { ...skipped, type: 'httpRequest', data: { method: 'GET', url: 'https://example.test/' } },
+  ] }, accepted);
+  assert.ok(rejected.status === 'failed' && rejected.error.code === 'INVALID_GRAPH');
+  assert.deepEqual(rejected.nodes, []);
+});
+
 test('rejects mixed triggers, multiple webhooks, and nonlinear graphs before execution', async () => {
   const accepted = await VerifiedWebhookEvent.accept(request(), options, new InMemoryWebhookDeliveryStore());
   for (const nodes of [[trigger, manual], [trigger, { ...trigger, id: 'other' }], [manual]]) {
