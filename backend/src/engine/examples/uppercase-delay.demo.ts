@@ -21,6 +21,7 @@ const labels: Record<NodeExecutionResult['nodeType'], string> = {
   httpRequest: 'HTTP Request',
   mapping: 'Mapping',
   saveLead: 'Save Lead',
+  sendEmail: 'Send Email',
   condition: 'Condition',
 };
 

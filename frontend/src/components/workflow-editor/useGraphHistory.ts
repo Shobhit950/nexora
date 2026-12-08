@@ -43,7 +43,7 @@ function restore(entry: Snapshot, current: Snapshot): Snapshot {
   };
 }
 
-function reducer(state: History, action: Action): History {
+export function graphHistoryReducer(state: History, action: Action): History {
   if (action.type === 'change') {
     const { viewOnly, group, finish: finishAfter } = action.options;
     const graph = action.update(state.present.graph);
@@ -84,7 +84,7 @@ function reducer(state: History, action: Action): History {
 }
 
 export function useGraphHistory(initialGraph: EditorGraph) {
-  const [state, dispatch] = useReducer(reducer, initialGraph, (graph): History => ({
+  const [state, dispatch] = useReducer(graphHistoryReducer, initialGraph, (graph): History => ({
     present: snapshot(graph), past: [], future: [], group: null,
   }));
   const changeGraph = useCallback((update: (graph: EditorGraph) => EditorGraph, options: ChangeOptions = {}) => {

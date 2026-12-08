@@ -18,6 +18,7 @@ import type { WorkflowConfiguration } from '../db/workflow.types';
 import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
 import { workflowLeadWriter } from '../services/lead.service';
+import { mockResend } from './email.fixtures';
 import { executionGraph, httpExecutionGraph, json, startTestServer } from './workflow-run.fixtures';
 
 function refreshCookie(response: Response) {
@@ -547,6 +548,52 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
     assert.equal((await db.select().from(leads).where(eq(leads.workflowId, id))).length, 1);
     assert.equal((await api(path, { method: 'DELETE', headers: auth })).status, 204);
     assert.deepEqual(await db.select().from(leads).where(eq(leads.workflowId, id)), []);
+  });
+  await t.test('Send Email uses Save Lead output and keeps history owner-scoped and redacted', async sub => {
+    const transport = mockResend(sub);
+    const created = await api('/workflows', { method: 'POST', ...json({ name: 'Lead Email test' }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const path = '/workflows/' + id;
+    const position = { x: 0, y: 0 };
+    const graph = {
+      nodes: [
+        { id: 'start', type: 'manualTrigger', position, data: {} },
+        { id: 'lead', type: 'saveLead', position, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } },
+        { id: 'send', type: 'sendEmail', position, data: {
+          recipientPath: 'email', subject: 'Lead for {{name}}', text: 'Private body marker. Lead identifier {{saveLead.id}}',
+        } },
+      ],
+      edges: [{ id: 'first', source: 'start', target: 'lead' }, { id: 'next', source: 'lead', target: 'send' }],
+    };
+    assert.equal((await api(path, { method: 'PATCH', ...json(graph, owner.token) })).status, 200);
+    const input = { name: 'Manual Mail Fixture', email: 'delivered@resend.dev', budget: 72, ownerId: other.id };
+    const run = (token?: string) => api(path + '/run', { method: 'POST', ...json({ input }, token) });
+    assert.equal((await run()).status, 401);
+    assert.equal((await run(other.token)).status, 404);
+    assert.equal(transport.requests.length, 0);
+    assert.deepEqual(await db.select().from(leads).where(eq(leads.workflowId, id)), []);
+
+    const response = await run(owner.token);
+    assert.equal(response.status, 200);
+    const report = await response.json() as WorkflowRunReport;
+    assert.ok(report.status === 'success' && report.executionId);
+    const [lead] = await db.select().from(leads).where(eq(leads.workflowId, id));
+    assert.ok(lead && lead.userId === owner.id);
+    assert.deepEqual(report.output, { ...input, saveLead: { id: lead.id, status: 'saved' }, sendEmail: { status: 'accepted' } });
+    assert.deepEqual(transport.requests[0]?.message, {
+      from: 'sender@example.test', to: input.email, subject: 'Lead for Manual Mail Fixture',
+      text: 'Private body marker. Lead identifier ' + lead.id,
+    });
+    const history = await details(report.executionId);
+    assert.deepEqual(history.steps.map(({ nodeType, input, output }) => [nodeType, input, output]), [
+      ['manualTrigger', redacted, redacted], ['saveLead', redacted, redacted], ['sendEmail', redacted, redacted],
+    ]);
+    assert.doesNotMatch(JSON.stringify(history), /delivered@resend|Manual Mail Fixture|Private body marker|mock-provider-id|re_fake_test_only/);
+    assert.equal((await api('/executions/' + report.executionId, { headers: otherAuth })).status, 404);
+    assert.equal((await run(owner.token)).status, 200);
+    assert.equal(transport.requests.length, 2);
+    assert.notEqual(transport.requests[0]?.key, transport.requests[1]?.key);
   });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);

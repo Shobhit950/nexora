@@ -1,10 +1,10 @@
 ﻿import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { CaseSensitive, Check, CircleAlert, CircleMinus, GitBranch, Globe, ListTree, Timer, UserRoundPlus, Webhook, Zap } from 'lucide-react';
+import { CaseSensitive, Check, CircleAlert, CircleMinus, GitBranch, Globe, ListTree, Mail, Timer, UserRoundPlus, Webhook, Zap } from 'lucide-react';
 import { memo, useContext } from 'react';
 import { CanvasExecutionContext, runStatusLabel } from './executionPresentation';
 import { branchHandles, isTrigger, nodeCatalog, parseDuration, type EditorNode, type NodeKind } from './graph';
 
-const icons = { manualTrigger: Zap, webhookTrigger: Webhook, transform: CaseSensitive, delay: Timer, httpRequest: Globe, mapping: ListTree, condition: GitBranch, saveLead: UserRoundPlus };
+const icons = { manualTrigger: Zap, webhookTrigger: Webhook, transform: CaseSensitive, delay: Timer, httpRequest: Globe, mapping: ListTree, condition: GitBranch, saveLead: UserRoundPlus, sendEmail: Mail };
 const number = new Intl.NumberFormat();
 const statusIcons = { success: Check, failed: CircleAlert, cancelled: CircleMinus };
 

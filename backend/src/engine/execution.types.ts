@@ -3,16 +3,21 @@ import type { WorkflowJsonValue } from '../db/workflow.types';
 import type { HttpRequestConfig } from '../validators/http-request.schema';
 import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
 import type { LeadWriter } from './executors/save-lead.executor';
+import type { EmailSender } from './executors/send-email.executor';
 
 export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
 
-export type ExecutionOptions = {
+/** Capabilities bound to an owner-scoped workflow by the server entry point. */
+export type WorkflowActions = {
+  writeLead?: LeadWriter;
+  sendEmail?: EmailSender;
+};
+
+export type ExecutionOptions = WorkflowActions & {
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Enable the HTTP Request node for this engine run. */
   enableHttpRequest?: boolean;
-  /** Provided by a server-side entry point after resolving workflow ownership. */
-  writeLead?: LeadWriter;
 };
 
 export type GraphIssue = {

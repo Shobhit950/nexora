@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { enableHttpRequest } from '../config/env';
 import type { WorkflowJsonValue } from '../db/workflow.types';
 import { executeWorkflow } from '../engine/execution-engine';
 import type { ExecutionResult } from '../engine/execution.types';
 import { saveExecution } from './execution-history.service';
+import { workflowEmailSender } from './email.service';
 import { workflowLeadWriter } from './lead.service';
 import { getWorkflow } from './workflow.service';
 
@@ -30,6 +32,9 @@ export async function runWorkflow(
     signal,
     enableHttpRequest,
     writeLead: workflowLeadWriter(workflow),
+    sendEmail: workflowEmailSender({
+      ownerId: workflow.userId, workflowId: workflow.id, executionId: randomUUID(), trigger: 'manual',
+    }),
   });
   const report = { workflowId: workflow.id, workflowName: workflow.name, ...result };
   if (result.status === 'failed' && (

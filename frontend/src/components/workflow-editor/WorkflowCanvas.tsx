@@ -16,6 +16,7 @@ const nodeTypes = {
   manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
   delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard, mapping: WorkflowNodeCard, condition: WorkflowNodeCard,
   saveLead: WorkflowNodeCard,
+  sendEmail: WorkflowNodeCard,
 };
 const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 17, height: 17, color: '#a984df' } };
 const extent: [[number, number], [number, number]] = [[-MAX_COORDINATE, -MAX_COORDINATE], [MAX_COORDINATE, MAX_COORDINATE]];
