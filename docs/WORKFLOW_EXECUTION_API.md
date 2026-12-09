@@ -64,11 +64,12 @@ Start the backend against the local PostgreSQL database with the existing migrat
 
 ## Send Email
 
-**Send Email** sends one plain-text transactional message through Resend. A saved node has three settings.
+**Send Email** sends one plain-text transactional message through Resend. The recipient can come from the incoming JSON or a fixed address.
 
 | Setting | Value |
 | --- | --- |
-| `recipientPath` | One field path, such as `email` or `data.email`. At runtime it must resolve to one email address. |
+| Source path | Set `recipientPath` to one field path, such as `email` or `data.email`. At runtime it must resolve to one email address. Existing nodes use this mode. |
+| Fixed email address | Set `recipientMode` to `static` and `recipientEmail` to one email address. The server validates the address when saving the workflow. |
 | `subject` | A single-line subject template of up to 200 characters. |
 | `text` | A plain-text body template of up to 5,000 characters. Line feeds and tabs are allowed. |
 
@@ -103,18 +104,21 @@ The provider idempotency key combines the server-generated execution identity, o
    RESEND_API_KEY=<your private sending key>
    ```
 
-2. In the editor, save **Manual Trigger → Save Lead → Send Email**. Use the Save Lead defaults. Set the recipient path to `email`, the subject to `Lead received for {{name}}`, and the body to `Lead ID {{saveLead.id}}`.
-3. Select **Run Workflow** and enter `{"name":"Demo Lead","email":"delivered@resend.dev","budget":150}` as the input. Expect **Accepted by the email provider** in the Send Email step. Open **Executions** and inspect the run to confirm the payload values are redacted. This test also writes a lead to your local database.
-4. Run again with a valid but unapproved address, such as `blocked@example.test`. Expect Send Email to fail before requesting delivery. Save Lead has already committed at that point.
+2. In the editor, connect **Manual Trigger → Save Lead → Send Email → Condition**. Use the Save Lead defaults. In the first Send Email, choose **Source path**, set the path to `email`, the subject to `Welcome {{name}}`, and the body to `Lead ID {{saveLead.id}}`.
+3. Enter `{"field":"budget","operator":"greaterThan","value":50000}` in the Condition settings. Add a second Send Email and connect it to the Condition’s **True** output. Leave **False** unconnected. Choose **Fixed email address**, enter `delivered@resend.dev`, set the subject to `Sales lead for {{name}}`, and set the body to `Budget {{budget}}`. Select **Save workflow**.
+4. Select **Run Workflow** and enter `{"name":"Demo Lead","email":"delivered@resend.dev","budget":75000}`. Expect a true Condition and both email steps marked **Accepted by the email provider**. Repeat with `{"name":"Demo Lead","email":"delivered@resend.dev","budget":30000}`. Expect a false Condition and only the welcome email step in the run. Verify both decisions and the redacted payloads in **Executions**.
+5. Clear the fixed address or enter `invalid` and attempt to save. Expect a recipient validation message. Restore `delivered@resend.dev` before running again.
 
 ### Signed webhook smoke test
 
-1. With the same test-mode configuration, save **Webhook Trigger → Send Email**. Use `data.email` for the recipient path, `Hello {{data.name}}` for the subject, and `This is a signed test event.` for the body. Register event type `demo.email` with required fields `{"email":"string","name":"string"}`, then enable the registration.
-2. Use the local [webhook signing helper](WEBHOOK_TRIGGER.md#registration-and-local-signing) with your registration URL, key ID, and signing secret. Save the exact JSON below as the event file and send it twice with the same new delivery ID. Expect HTTP 200 on the first request and HTTP 202 on the duplicate, with a single email acceptance.
+1. Build the same graph with a **Webhook Trigger** in place of the Manual Trigger. Use `data.name`, `data.email`, and `data.budget` in Save Lead. Use `data.email` in the welcome email, `{{data.name}}` and `{{data.budget}}` in the templates, and `data.budget` in the Condition. Keep `{{saveLead.id}}` in the welcome body. [Configure webhook signing](WEBHOOK_TRIGGER.md#registration-and-local-signing), save the graph, register event type `demo.email` with fields `{"email":"string","name":"string","budget":"number"}`, and enable it.
+2. Use the local [webhook signing helper](WEBHOOK_TRIGGER.md#registration-and-local-signing) with your registration URL, key ID, and signing secret. Save the JSON below as the event file and send it with a fresh delivery ID. Change `75000` to `30000` and send again with a different fresh delivery ID. Expect HTTP 200 for each and verify the same branch decisions and email steps in **Executions**.
 
    ```json
-   {"type":"demo.email","data":{"email":"delivered@resend.dev","name":"Demo Lead"}}
+   {"type":"demo.email","data":{"email":"delivered@resend.dev","name":"Demo Lead","budget":75000}}
    ```
+
+If you just ran the manual smoke test with the same account, wait for the next minute to start before sending these events so the runs fit within the shared owner limit.
 
 ## Automated checks
 

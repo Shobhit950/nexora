@@ -1,6 +1,35 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 
+export const salesRecipient = 'sales@example.test';
+
+export function salesNotificationGraph(trigger: 'manualTrigger' | 'webhookTrigger') {
+  const position = { x: 0, y: 0 };
+  const prefix = trigger === 'webhookTrigger' ? 'data.' : '';
+  const field = { name: prefix + 'name', email: prefix + 'email', budget: prefix + 'budget' };
+  const sales = { id: 'sales', type: 'sendEmail', position, data: {
+    recipientMode: 'static', recipientEmail: salesRecipient, subject: 'Large lead for {{' + field.name + '}}',
+    text: 'Budget {{' + field.budget + '}}',
+  } };
+  return {
+    nodes: [
+      { id: 'start', type: trigger, position, data: {} },
+      { id: 'lead', type: 'saveLead', position, data: { namePath: field.name, emailPath: field.email, budgetPath: field.budget } },
+      { id: 'welcome', type: 'sendEmail', position, data: {
+        recipientPath: field.email, subject: 'Welcome {{' + field.name + '}}', text: 'Lead {{saveLead.id}}',
+      } },
+      { id: 'budget', type: 'condition', position, data: { field: field.budget, operator: 'greaterThan', value: 50_000 } },
+      sales,
+    ],
+    edges: [
+      { id: 'save', source: 'start', target: 'lead' },
+      { id: 'welcome', source: 'lead', target: 'welcome' },
+      { id: 'check', source: 'welcome', target: 'budget' },
+      { id: 'notify', source: 'budget', target: 'sales', sourceHandle: 'true' },
+    ],
+  };
+}
+
 export function mockResend(t: TestContext, mode: 'test' | 'live' = 'test') {
   t.mock.property(process, 'env', {
     ...process.env,

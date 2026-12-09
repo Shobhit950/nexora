@@ -30,7 +30,10 @@ export type MappingConfig = {
   onMissing?: 'error' | 'skip';
 };
 
-export type SendEmailConfig = { recipientPath: string; subject: string; text: string };
+export type SendEmailConfig = { subject: string; text: string } & (
+  | { recipientMode?: 'dynamic'; recipientPath: string }
+  | { recipientMode: 'static'; recipientEmail: string }
+);
 
 export type ConditionDefinition =
   | { field: string; operator: 'exists' | 'notExists' }

@@ -25,6 +25,7 @@ const message = { to: input.contact.email, subject: 'Hello Demo {{budget}}', tex
 
 test('Send Email validates strict settings and renders fields once while preserving workflow JSON', async () => {
   assert.ok(sendEmailConfigSchema.safeParse(node.data).success);
+  assert.ok(sendEmailConfigSchema.safeParse({ ...node.data, recipientMode: 'dynamic' }).success);
   for (const invalid of [
     { from: 'sender@example.test' }, { subject: 'Hi\r\nBcc: bad@example.test' },
     { text: '{{contact.name.toUpperCase()}}' }, { text: '{{{contact.name}}}' },
@@ -43,15 +44,38 @@ test('Send Email validates strict settings and renders fields once while preserv
   assert.deepEqual(result.output, { ...input, sendEmail: 'preserved', sendEmail2: { status: 'accepted' } });
 });
 
+test('Send Email validates a fixed address and renders the same templates without a recipient source', async () => {
+  const { subject, text } = node.data;
+  const settings = { recipientMode: 'static', subject, text } as const;
+  for (const recipientEmail of [undefined, '', 'invalid', 'one@example.test,two@example.test', 're_not_a_real_key_123@example.test']) {
+    const parsed = sendEmailConfigSchema.safeParse({ ...settings, recipientEmail });
+    assert.equal(parsed.success, false);
+    assert.deepEqual(parsed.error?.issues.map(issue => [issue.path, issue.message]), [
+      [['recipientEmail'], 'Use a single valid email address.'],
+    ]);
+  }
+  const recipientEmail = 'sales@example.test';
+  const staticData = { ...settings, recipientEmail };
+  assert.equal(sendEmailConfigSchema.safeParse({ ...staticData, recipientPath: 'contact.email' }).success, false);
+  const calls: EmailMessage[] = [];
+  const result = await executeWorkflow({ ...graph, nodes: [graph.nodes[0], { ...node, data: staticData }] },
+    { ...input, contact: { name: input.contact.name } }, { sendEmail: async details => { calls.push(details); } });
+  assert.equal(result.status, 'success');
+  assert.deepEqual(calls, [{ ...message, to: recipientEmail }]);
+});
+
 test('Send Email fails safely on invalid runtime fields and absent context', async () => {
   const absent = await executeWorkflow(graph, { ...input, userId: 'fake-owner' });
   assert.ok(absent.status === 'failed');
   assert.equal(absent.error.message, 'Send Email requires an authorized workflow.');
   let calls = 0;
   const sendEmail = async () => { calls++; };
+  for (const contact of [{ name: input.contact.name }, { ...input.contact, email: 'malformed' }]) {
+    const failed = await executeWorkflow(graph, { ...input, contact }, { sendEmail });
+    assert.ok(failed.status === 'failed');
+    assert.equal(failed.error.message, 'Send Email requires a valid recipient address.');
+  }
   for (const invalid of [
-    { ...input, contact: {} },
-    { ...input, contact: { ...input.contact, email: 'malformed' } },
     { ...input, contact: { ...input.contact, email: 'first@example.test,second@example.test' } },
     { ...input, contact: { ...input.contact, email: 'test@example.test\r\nBcc: bad@example.test' } },
     { ...input, contact: { ...input.contact, name: 'Customer\nBcc: bad@example.test' } },

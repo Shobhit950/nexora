@@ -18,7 +18,7 @@ import type { WorkflowConfiguration } from '../db/workflow.types';
 import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
 import { workflowLeadWriter } from '../services/lead.service';
-import { mockResend } from './email.fixtures';
+import { mockResend, salesNotificationGraph, salesRecipient } from './email.fixtures';
 import { executionGraph, httpExecutionGraph, json, startTestServer } from './workflow-run.fixtures';
 
 function refreshCookie(response: Response) {
@@ -594,6 +594,48 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
     assert.equal((await run(owner.token)).status, 200);
     assert.equal(transport.requests.length, 2);
     assert.notEqual(transport.requests[0]?.key, transport.requests[1]?.key);
+  });
+  await t.test('manual runs notify sales only when the saved lead budget exceeds 50000', async sub => {
+    const transport = mockResend(sub);
+    const email = 'delivered@resend.dev';
+    process.env.EMAIL_TEST_RECIPIENTS = `${email},${salesRecipient}`;
+    const created = await api('/workflows', { method: 'POST', ...json({ name: 'Sales notification test' }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const path = '/workflows/' + id;
+    const graph = salesNotificationGraph('manualTrigger');
+    const save = (body: unknown) => api(path, { method: 'PATCH', ...json(body, owner.token) });
+    for (const recipientEmail of [undefined, 'malformed']) {
+      const nodes = graph.nodes.map(node => node.id === 'sales' ? { ...node, data: { ...node.data, recipientEmail } } : node);
+      const invalid = await save({ ...graph, nodes });
+      assert.equal(invalid.status, 400);
+      assert.deepEqual(await invalid.json(), { error: 'Invalid workflow request', fields: ['nodes.4.data.recipientEmail'] });
+    }
+    assert.equal((await save(graph)).status, 200);
+    const reloaded = await api(path, { headers: auth });
+    assert.equal(reloaded.status, 200);
+    assert.deepEqual((await reloaded.json() as typeof graph).nodes, graph.nodes);
+
+    for (const [budget, notify] of [[75_000, true], [30_000, false]] as const) {
+      const sentBefore = transport.requests.length;
+      const response = await api(path + '/run', { method: 'POST', ...json({ input: { name: 'Sales Fixture', email, budget } }, owner.token) });
+      assert.equal(response.status, 200);
+      const report = await response.json() as WorkflowRunReport;
+      assert.ok(report.status === 'success' && report.executionId);
+      const expectedSteps = ['start', 'lead', 'welcome', 'budget', ...(notify ? ['sales'] : [])];
+      assert.deepEqual(report.nodes.map(node => node.nodeId), expectedSteps);
+      const history = await details(report.executionId);
+      assert.deepEqual(history.steps.map(step => step.nodeId), expectedSteps);
+      assert.equal(history.steps.find(step => step.nodeId === 'budget')?.conditionResult, notify);
+      assert.doesNotMatch(JSON.stringify(report), /sales@example\.test|mock-provider-id|re_fake_test_only/);
+      assert.doesNotMatch(JSON.stringify(history), /sales@example\.test|delivered@resend|Sales Fixture|mock-provider-id|re_fake_test_only/);
+
+      const [lead] = await db.select().from(leads).where(and(eq(leads.workflowId, id), eq(leads.budget, budget)));
+      assert.ok(lead);
+      const messages = [{ from: 'sender@example.test', to: email, subject: 'Welcome Sales Fixture', text: 'Lead ' + lead.id }];
+      if (notify) messages.push({ from: 'sender@example.test', to: salesRecipient, subject: 'Large lead for Sales Fixture', text: 'Budget 75000' });
+      assert.deepEqual(transport.requests.slice(sentBefore).map(request => request.message), messages);
+    }
   });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);

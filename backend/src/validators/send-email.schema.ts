@@ -43,13 +43,26 @@ export function parseEmailTemplate(template: string, kind: EmailTextKind): Templ
 const emailTemplate = (kind: EmailTextKind) => z.string().max(emailTextLimits[kind])
   .refine(value => parseEmailTemplate(value, kind) !== undefined, 'Use plain text and up to 16 valid field placeholders.');
 
-export const emailAddressSchema = z.string().max(254).pipe(z.email())
-  .refine(value => value.lastIndexOf('@') <= 64 && isSafeEmailText(value, 'subject'), 'Use a single email address.');
+const emailAddressError = 'Use a single valid email address.';
+export const emailAddressSchema = z.string(emailAddressError).max(254, emailAddressError).pipe(z.email(emailAddressError))
+  .refine(value => value.lastIndexOf('@') <= 64 && isSafeEmailText(value, 'subject'), emailAddressError);
 
-export const sendEmailConfigSchema = z.strictObject({
-  recipientPath: z.string().max(256).refine(path => parseEmailPath(path) !== undefined, 'Use a valid recipient field path.'),
+const emailTemplates = {
   subject: emailTemplate('subject'),
   text: emailTemplate('text'),
-});
+};
+
+export const sendEmailConfigSchema = z.discriminatedUnion('recipientMode', [
+  z.strictObject({
+    recipientMode: z.literal('dynamic').optional(),
+    recipientPath: z.string().max(256).refine(path => parseEmailPath(path) !== undefined, 'Use a valid recipient field path.'),
+    ...emailTemplates,
+  }).transform(({ recipientPath, subject, text }) => ({ recipientPath, subject, text })),
+  z.strictObject({
+    recipientMode: z.literal('static'),
+    recipientEmail: emailAddressSchema,
+    ...emailTemplates,
+  }),
+]);
 
 export type SendEmailConfig = z.infer<typeof sendEmailConfigSchema>;

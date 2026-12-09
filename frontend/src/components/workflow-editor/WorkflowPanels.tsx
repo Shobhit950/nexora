@@ -127,7 +127,7 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
         {node.type === 'httpRequest' && <HttpRequestSettings draft={node.data} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
         {node.type === 'sendEmail' && <SendEmailSettings data={node.data} onFinishEdit={onFinishEdit}
-          onChange={(field, value) => onUpdate({ ...node, data: { ...node.data, [field]: value } }, 'email-' + node.id + '-' + field)} />}
+          onChange={(data, field) => onUpdate({ ...node, data }, field && 'email-' + node.id + '-' + field)} />}
         {node.type === 'saveLead' && <>
           <p className="editor-panel-hint">Enter paths such as <code>data.email</code>. The budget field must contain a nonnegative number.</p>
           {([['namePath', 'Name'], ['emailPath', 'Email'], ['budgetPath', 'Budget']] as const).map(([field, label]) => {

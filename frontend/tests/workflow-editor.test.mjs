@@ -105,12 +105,13 @@ async function mountInspector(t, graph) {
     edit: (control, value) => act(() => {
       const prototype = Object.getPrototypeOf(control);
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(control, value);
-      control.dispatchEvent(new window.Event('input', { bubbles: true }));
+      control.dispatchEvent(new window.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
     }),
+    readGraph: () => graph,
   };
 }
 
-const emailLabels = ['Recipient source path', 'Subject template', 'Plain-text body template'];
+const emailLabels = ['Recipient mode', 'Recipient source path', 'Subject template', 'Plain-text body template'];
 const leadLabels = ['Name source path', 'Email source path', 'Budget source path'];
 const settingLabels = container => [...container.querySelectorAll('.editor-inspector .editor-field > label')].map(label => label.textContent);
 
@@ -157,4 +158,28 @@ test('email values survive switching nodes and corrected templates clear visible
   await select(email.id);
   assert.deepEqual(controls().map(control => control.value), [data.recipientPath, data.subject, data.text]);
   assert.ok(controls().every(control => control.getAttribute('aria-invalid') === 'false'));
+});
+
+test('fixed email settings validate, save, and reload while retaining the templates', async t => {
+  const graph = emailGraph();
+  const [, email] = graph.nodes;
+  const { container, select, edit, readGraph } = await mountInspector(t, graph);
+  await select(email.id);
+  const mode = container.querySelector('.editor-inspector select');
+  assert.equal(mode.value, 'dynamic');
+  await edit(mode, 'static');
+  assert.deepEqual(settingLabels(container), ['Recipient mode', 'Recipient email address', ...emailLabels.slice(2)]);
+  const address = container.querySelector('input[type="email"]');
+  assert.equal(address.getAttribute('aria-invalid'), 'true');
+  for (const invalid of ['missing-domain', 'sales@example.test,other@example.test', 're_not_a_real_key_123@example.test']) {
+    await edit(address, invalid);
+    assert.match(prepareGraph(graphDraft(readGraph())).error, /valid recipient email address/);
+  }
+  await edit(address, 'sales@example.test');
+  assert.equal(address.getAttribute('aria-invalid'), 'false');
+  const saved = prepareGraph(graphDraft(readGraph())).graph;
+  const expected = { recipientMode: 'static', recipientEmail: 'sales@example.test', subject: data.subject, text: data.text };
+  assert.deepEqual(hydrateGraph(saved).nodes[1].data, expected);
+  await edit(mode, 'dynamic');
+  assert.deepEqual(prepareGraph(graphDraft(readGraph())).graph.nodes[1].data, { ...data, recipientPath: 'email' });
 });
