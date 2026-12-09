@@ -13,8 +13,10 @@ const { signAccessToken } = require('../services/access-token.service') as typeo
 const { missingHttpUrl, missingRecipient } = require('../validators/ai-workflow.schema') as typeof import('../validators/ai-workflow.schema');
 
 const url = 'https://openrouter.ai/api/v1/chat/completions';
+const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
 const fakeKey = 'sk-or-v1-test-only-secret-value';
 const fakeModel = 'example/test-model';
+const fakeGroqKey = 'mock-groq-key-not-for-real-use';
 const realFetch = globalThis.fetch;
 const position = { x: 0, y: 0 };
 const trigger = { id: 'start', type: 'manualTrigger', position, data: {} };
@@ -31,8 +33,19 @@ let testWindow = 1_800_000_000_000;
 before(async () => { server = await startTestServer(app); });
 after(async () => { await server?.close(); });
 
-function mockProvider(t: TestContext, reply: (init: RequestInit) => Response = () => completion(candidate(simple))) {
-  t.mock.property(process, 'env', { ...process.env, OPENROUTER_API_KEY: fakeKey, OPENROUTER_MODEL: fakeModel });
+function mockProvider(
+  t: TestContext,
+  reply: (init: RequestInit) => Response = () => completion(candidate(simple)),
+  provider?: 'groq' | 'openrouter',
+) {
+  const env = {
+    ...process.env,
+    OPENROUTER_API_KEY: fakeKey, OPENROUTER_MODEL: fakeModel,
+    GROQ_API_KEY: fakeGroqKey, GROQ_MODEL: '',
+  };
+  t.mock.property(process, 'env', env);
+  if (provider) process.env.AI_PROVIDER = provider;
+  else delete process.env.AI_PROVIDER;
   testWindow += 60_000;
   const now = testWindow;
   t.mock.method(Date, 'now', () => now);
@@ -40,7 +53,7 @@ function mockProvider(t: TestContext, reply: (init: RequestInit) => Response = (
   t.mock.method(globalThis, 'fetch', async (resource: string | URL | Request, init?: RequestInit) => {
     assert.ok(typeof resource === 'string');
     if (resource.startsWith(server.url + '/')) return realFetch(resource, init);
-    assert.equal(resource, url);
+    assert.equal(resource, provider === 'groq' ? groqUrl : url);
     assert.ok(init);
     calls.push(init);
     return reply(init);
@@ -65,7 +78,8 @@ test('requires authentication before parsing the request or calling the provider
 test('rejects blank, missing, malformed and oversized requests without a provider call', async t => {
   const calls = mockProvider(t);
   const auth = token();
-  for (const body of [{}, { prompt: 5 }, { prompt: '   ' }, { prompt: 'x'.repeat(2001) }, { prompt: 'email', model: 'override' }]) {
+  for (const body of [{}, { prompt: 5 }, { prompt: '   ' }, { prompt: 'x'.repeat(2001) },
+    { prompt: 'email', model: 'override' }, { prompt: 'email', provider: 'groq' }]) {
     const response = await request(json(body, auth));
     assert.equal(response.status, 400);
     assert.match(await response.text(), /INVALID_PROMPT/);
@@ -91,23 +105,103 @@ test('returns a simple email draft and sends only the prompt and server-selected
   assert.equal(call?.redirect, 'error');
   const payload = JSON.parse(String(call?.body));
   assert.equal(payload.model, fakeModel);
+  assert.deepEqual(payload.response_format, { type: 'json_object' });
+  assert.deepEqual(payload.provider, { require_parameters: true });
   assert.deepEqual(payload.messages[1], { role: 'user', content: prompt });
   assert.doesNotMatch(String(call?.body), /sk-or-v1/);
 });
 
-test('validates a lead management draft with multiple actions and preserves both Condition handles', async t => {
+test('Groq validates a lead draft, preserves both Condition handles and honors the configured model', async t => {
   const graph = salesNotificationGraph('webhookTrigger');
   const expected = {
     name: 'Lead handling',
     nodes: [...graph.nodes, { id: 'wait', type: 'delay', position, data: { durationMs: 1000 } }],
     edges: [...graph.edges, { id: 'otherwise', source: 'budget', target: 'wait', sourceHandle: 'false' }],
   };
-  mockProvider(t, () => completion(candidate(expected)));
-  const response = await generate(`Receive a webhook, save the lead and welcome them. Notify ${salesRecipient} if budget exceeds 50000, otherwise wait a second.`);
+  const calls = mockProvider(t, () => completion(candidate(expected)), 'groq');
+  const prompt = `Receive a webhook, save the lead and welcome them. Notify ${salesRecipient} if budget exceeds 50000, otherwise wait a second.`;
+  const response = await generate(prompt);
   assert.equal(response.status, 200);
   const body = await response.json() as { workflow: unknown; configurationNeeded: { field: string }[] };
   assert.deepEqual(body.workflow, expected);
   assert.deepEqual(body.configurationNeeded.map(item => item.field), ['registration', 'delivery', 'delivery']);
+  process.env.GROQ_MODEL = 'openai/gpt-oss-120b';
+  assert.equal((await generate(prompt)).status, 200);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map(call => JSON.parse(String(call.body)).model), ['openai/gpt-oss-20b', 'openai/gpt-oss-120b']);
+  for (const call of calls) {
+    assert.equal(new Headers(call.headers).get('Authorization'), 'Bearer ' + fakeGroqKey);
+    assert.equal(call.redirect, 'error');
+    assert.ok(call.signal);
+    const payload = JSON.parse(String(call.body));
+    assert.equal(payload.stream, false);
+    assert.equal(payload.max_completion_tokens, 6_000);
+    assert.deepEqual(payload.response_format, { type: 'json_object' });
+    assert.equal(Object.hasOwn(payload, 'provider'), false);
+    assert.doesNotMatch(String(call.body), /mock-groq-key|sk-or-v1/);
+  }
+});
+
+test('Groq rejects malformed JSON, credential echoes, and sanitized upstream failures including 429', async t => {
+  let reply = () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '{invalid JSON' } }] });
+  const calls = mockProvider(t, () => reply(), 'groq');
+  const log = t.mock.method(console, 'error', () => {});
+  for (const credential of [fakeGroqKey, 'gsk_example_fake_credential_for_test']) {
+    const rejected = await generate('Use ' + credential);
+    assert.equal(rejected.status, 400);
+    assert.match(await rejected.text(), /SENSITIVE_PROMPT/);
+  }
+  assert.equal(calls.length, 0);
+
+  const invalid = await generate('Send an email.');
+  assert.equal(invalid.status, 502);
+  assert.match(await invalid.text(), /INVALID_AI_RESPONSE/);
+  reply = () => completion(candidate({ ...simple, description: fakeGroqKey }));
+  const echoed = await generate('Send an email.');
+  assert.equal(echoed.status, 502);
+  assert.match(await echoed.text(), /INVALID_AI_GRAPH/);
+
+  for (const status of [401, 429, 500]) {
+    reply = () => Response.json({ error: 'private provider error ' + fakeGroqKey },
+      { status, headers: { 'Retry-After': 'provider detail' } });
+    const failed = await generate('Send an email.');
+    assert.equal(failed.status, 502);
+    assert.deepEqual(await failed.json(), {
+      code: 'AI_PROVIDER_ERROR', error: 'The AI provider could not generate a workflow draft.',
+    });
+    assert.equal(failed.headers.has('retry-after'), false);
+  }
+  assert.equal(calls.length, 5);
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test('Groq missing key and unknown provider fail closed without falling back to OpenRouter', async t => {
+  const calls = mockProvider(t, undefined, 'groq');
+  delete process.env.GROQ_API_KEY;
+  for (const provider of ['groq', 'unsupported-provider']) {
+    process.env.AI_PROVIDER = provider;
+    const response = await generate('Draft a workflow.');
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { code: 'AI_UNAVAILABLE', error: 'Workflow generation is not configured.' });
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('Groq uses the same provider deadline and safe timeout response', async t => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    assert.equal(ms, 15_000);
+    return deadline.signal;
+  });
+  const calls = mockProvider(t, init => {
+    deadline.abort();
+    init.signal?.throwIfAborted();
+    throw new Error('Expected a provider abort');
+  }, 'groq');
+  const response = await generate('Draft a workflow.');
+  assert.equal(response.status, 504);
+  assert.match(await response.text(), /AI_PROVIDER_TIMEOUT/);
+  assert.equal(calls.length, 1);
 });
 
 test('returns explicit placeholders and review items for missing endpoint, recipient, and field paths', async t => {

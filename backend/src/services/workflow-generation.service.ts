@@ -9,6 +9,8 @@ import {
 import { containsCredential, isSafeWorkflowJson, looksLikeCredential } from '../validators/workflow-json';
 
 const openRouterUrl = 'https://openrouter.ai/api/v1/chat/completions';
+const groqUrl = 'https://api.groq.com/openai/v1/chat/completions';
+const defaultGroqModel = 'openai/gpt-oss-20b';
 const providerTimeoutMs = 15_000;
 const maxProviderBytes = 96 * 1024;
 const maxDraftBytes = 48 * 1024;
@@ -49,10 +51,10 @@ const invalidResponse = () => new WorkflowGenerationError(502, 'INVALID_AI_RESPO
 const invalidGraph = (message: string) => new WorkflowGenerationError(502, 'INVALID_AI_GRAPH', message);
 
 function containsSecretText(value: string) {
-  const serverSecrets = [process.env.OPENROUTER_API_KEY, process.env.RESEND_API_KEY, process.env.JWT_ACCESS_SECRET,
+  const serverSecrets = [process.env.OPENROUTER_API_KEY, process.env.GROQ_API_KEY, process.env.RESEND_API_KEY, process.env.JWT_ACCESS_SECRET,
     process.env.WEBHOOK_ENCRYPTION_KEY];
   return serverSecrets.some(secret => Boolean(secret?.trim() && value.includes(secret.trim()))) || looksLikeCredential(value) ||
-    /\b(?:sk-[\w-]{16,}|re_[\w-]{12,}|nxwh_[\w-]{43}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|v[0-9]{1,3}=[0-9a-f]{64}/i.test(value);
+    /\b(?:sk-[\w-]{16,}|gsk_[\w-]{16,}|re_[\w-]{12,}|nxwh_[\w-]{43}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b|v[0-9]{1,3}=[0-9a-f]{64}/i.test(value);
 }
 
 function parseJson(text: string): unknown {
@@ -85,19 +87,25 @@ async function readProviderBody(response: Response, signal: AbortSignal) {
 }
 
 async function requestCompletion(prompt: string, clientSignal: AbortSignal) {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  const model = process.env.OPENROUTER_MODEL?.trim();
+  const provider = process.env.AI_PROVIDER?.trim() || 'openrouter';
+  if (provider !== 'openrouter' && provider !== 'groq') {
+    throw new WorkflowGenerationError(503, 'AI_UNAVAILABLE', 'Workflow generation is not configured.');
+  }
+  const groq = provider === 'groq';
+  const apiKey = (groq ? process.env.GROQ_API_KEY : process.env.OPENROUTER_API_KEY)?.trim();
+  const model = groq ? process.env.GROQ_MODEL?.trim() || defaultGroqModel : process.env.OPENROUTER_MODEL?.trim();
   if (!apiKey || !model) throw new WorkflowGenerationError(503, 'AI_UNAVAILABLE', 'Workflow generation is not configured.');
 
   const timeout = AbortSignal.timeout(providerTimeoutMs);
   const signal = AbortSignal.any([clientSignal, timeout]);
   try {
-    const response = await fetch(openRouterUrl, {
+    const response = await fetch(groq ? groqUrl : openRouterUrl, {
       method: 'POST', redirect: 'error', signal,
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }],
-        response_format: { type: 'json_object' }, provider: { require_parameters: true },
+        response_format: { type: 'json_object' },
+        ...(groq ? {} : { provider: { require_parameters: true } }),
         max_completion_tokens: 6_000, stream: false,
       }),
     });

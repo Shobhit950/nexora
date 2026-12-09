@@ -640,7 +640,7 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
   await t.test('AI generation returns an unsaved draft accepted by workflow CRUD', async sub => {
     const draft = { name: 'AI sales workflow', ...salesNotificationGraph('manualTrigger') };
     sub.mock.property(process, 'env', {
-      ...process.env, OPENROUTER_API_KEY: 'sk-or-v1-integration-test-only', OPENROUTER_MODEL: 'example/test-model',
+      ...process.env, AI_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'sk-or-v1-integration-test-only', OPENROUTER_MODEL: 'example/test-model',
     });
     const realFetch = globalThis.fetch;
     let providerCalls = 0;
