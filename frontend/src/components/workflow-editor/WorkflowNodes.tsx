@@ -41,8 +41,8 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard(props: NodeProps<
       {type === 'condition' ? branchHandles.map(branch => {
         const top = branch === 'true' ? '28%' : '72%';
         return <span key={branch}>
-          <span className="editor-branch-label" style={{ top }}>{branch}</span>
-          <Handle id={branch} type="source" position={Position.Right} style={{ top }} isConnectable={isConnectable}
+          <span className="editor-branch-label" data-branch={branch} style={{ top }}>{branch}</span>
+          <Handle id={branch} type="source" position={Position.Right} data-branch={branch} style={{ top }} isConnectable={isConnectable}
             aria-label={branch + ' output'} />
         </span>;
       }) : <Handle type="source" position={Position.Right} isConnectable={isConnectable} aria-label={label + ' output'} />}

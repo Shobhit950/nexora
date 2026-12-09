@@ -17,6 +17,8 @@ after(() => server.close());
 const { WorkflowEditorPage } = await server.ssrLoadModule('/src/pages/WorkflowEditorPage.tsx');
 const { api, login, logout } = await server.ssrLoadModule('/src/auth/api.ts');
 const { readGeneratedWorkflow } = await server.ssrLoadModule('/src/components/workflow-editor/generatedWorkflow.ts');
+const { layoutGeneratedGraph } = await server.ssrLoadModule('/src/components/workflow-editor/generatedLayout.ts');
+const { graphDraft, hydrateGraph, prepareGraph } = await server.ssrLoadModule('/src/components/workflow-editor/graph.ts');
 
 const path = '/api/workflows/workflow-id';
 const generatePath = '/api/ai/workflows/generate';
@@ -49,18 +51,26 @@ const proposal = {
 const response = (config, data, status = 200) => ({ config, data, status, statusText: '', headers: {} });
 const reject = (config, status, data) => { throw new AxiosError('Mock request failed', 'ERR_BAD_RESPONSE', config, undefined, response(config, data, status)); };
 
-async function mountEditor(t, reply = () => proposal) {
+async function mountEditor(t, reply = () => proposal, savedWorkflow = saved) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost:5173', pretendToBeVisual: true });
   const container = window.document.querySelector('main');
   // JSDOM does not lay out the viewport or apply React Flow's layered styles.
   const styles = window.document.createElement('style');
   styles.textContent = '.react-flow__pane { z-index: 1; }';
   window.document.head.append(styles);
+  let editorWidth = 1220;
+  let measureEditor;
   Object.defineProperties(window.HTMLElement.prototype, {
+    clientWidth: { get() { return this.classList.contains('workflow-editor') ? editorWidth : 800; } },
     offsetWidth: { get: () => 800 },
     offsetHeight: { get: () => 480 },
   });
-  const observer = class { observe() {} unobserve() {} disconnect() {} };
+  const observer = class {
+    constructor(callback) { this.callback = callback; }
+    observe(element) { if (element.classList.contains('workflow-editor')) measureEditor = this.callback; }
+    unobserve() {}
+    disconnect() {}
+  };
   window.ResizeObserver = observer;
   window.matchMedia = media => ({ matches: false, media, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   const { HTMLDialogElement } = window;
@@ -81,8 +91,8 @@ async function mountEditor(t, reply = () => proposal) {
     if (config.url === '/api/auth/login') return response(config, { id: 'owner', email: 'owner@example.test', name: 'Owner', accessToken: 'test-token' });
     if (config.url === '/api/auth/logout') return response(config, {});
     if (config.url === '/api/auth/refresh') return reject(config, 401, { error: 'Unauthorized' });
-    if (config.url === path && config.method === 'get') return response(config, saved);
-    if (config.url === path && config.method === 'patch') return response(config, { ...saved, ...JSON.parse(config.data) });
+    if (config.url === path && config.method === 'get') return response(config, savedWorkflow);
+    if (config.url === path && config.method === 'patch') return response(config, { ...savedWorkflow, ...JSON.parse(config.data) });
     if (config.url === generatePath && config.method === 'post') return response(config, await reply(config));
     assert.fail(`Unexpected API request ${config.method} ${config.url}`);
   };
@@ -129,6 +139,7 @@ async function mountEditor(t, reply = () => proposal) {
     dispatchCancel: () => act(() => dialog().dispatchEvent(new window.Event('cancel', { cancelable: true }))),
     dirty: () => container.querySelector('.editor-save-state').dataset.dirty === 'true',
     nodeIds: () => [...container.querySelectorAll('.react-flow__node')].map(node => node.dataset.id).sort(),
+    resize: width => act(() => { editorWidth = width; measureEditor(); }),
   };
 }
 
@@ -192,7 +203,120 @@ test('previews an API draft, then applies and saves it only on explicit actions'
   await editor.click('Save workflow');
   const [patch] = workflowWrites(editor);
   assert.equal(patch.method, 'patch');
-  assert.deepEqual(JSON.parse(patch.data), { nodes: proposal.workflow.nodes, edges: proposal.workflow.edges });
+  const persisted = JSON.parse(patch.data);
+  assert.deepEqual(persisted.edges, proposal.workflow.edges);
+  assert.deepEqual(persisted.nodes.map(({ position: _, ...node }) => node),
+    proposal.workflow.nodes.map(({ position: _, ...node }) => node));
+  const positions = new Map(persisted.nodes.map(node => [node.id, node.position]));
+  assert.ok(positions.get('lead').x - positions.get('start').x >= 250);
+  assert.ok(positions.get('sales').y < positions.get('budget').y);
+  assert.ok(positions.get('wait').y > positions.get('budget').y);
+  assert.deepEqual(persisted, prepareGraph(graphDraft(layoutGeneratedGraph(readGeneratedWorkflow(proposal).graph))).graph);
+  assert.equal(editor.dirty(), false);
+});
+
+test('lays out a generated two-node chain with space between cards', () => {
+  const workflow = {
+    name: saved.name, nodes: [
+      { ...saved.nodes[0], position: position(197, 38) },
+      { id: 'stop', type: 'delay', position: position(198, 39), data: { durationMs: 10 } },
+    ], edges: [{ id: 'first', source: 'existing', target: 'stop' }],
+  };
+  const graph = readGeneratedWorkflow({ workflow, configurationNeeded: [] }).graph;
+  const next = layoutGeneratedGraph(graph);
+  assert.deepEqual(prepareGraph(graphDraft(graph)).graph, { nodes: workflow.nodes, edges: workflow.edges });
+  assert.equal(next.edges, graph.edges);
+  assert.equal(next.nodes[1].position.y, next.nodes[0].position.y);
+  assert.ok(next.nodes[1].position.x - next.nodes[0].position.x >= 250);
+  assert.equal(next.nodes[1].data, graph.nodes[1].data);
+
+  const manual = hydrateGraph(workflow);
+  manual.nodes[1] = { ...manual.nodes[1], position: position(400, 210) };
+  assert.deepEqual(graphDraft(manual).nodes[1].position, position(400, 210));
+  assert.deepEqual(graphDraft(graph).nodes[1].position, position(198, 39));
+});
+
+test('places True Delay above False Delay regardless of edge order', () => {
+  const { workflow } = structuredClone(proposal);
+  workflow.nodes = [
+    ...workflow.nodes.filter(node => !['welcome', 'sales', 'wait'].includes(node.id)),
+    { id: 'true-delay', type: 'delay', position: position(0), data: { durationMs: 200 } },
+    { id: 'false-delay', type: 'delay', position: position(0), data: { durationMs: 500 } },
+  ];
+  workflow.edges = [
+    workflow.edges[0], { id: 'check', source: 'lead', target: 'budget' },
+    { id: 'false-branch', source: 'budget', target: 'false-delay', sourceHandle: 'false' },
+    { id: 'true-branch', source: 'budget', target: 'true-delay', sourceHandle: 'true' },
+  ];
+  const graph = layoutGeneratedGraph(readGeneratedWorkflow({ workflow, configurationNeeded: [] }).graph);
+  const positions = new Map(graph.nodes.map(node => [node.id, node.position]));
+  const yes = positions.get('true-delay');
+  const no = positions.get('false-delay');
+  assert.equal(yes.x, no.x);
+  assert.ok(no.y - yes.y >= 120);
+  assert.ok(positions.get('budget').y > yes.y && positions.get('budget').y < no.y);
+  assert.deepEqual(graphDraft(graph).edges, workflow.edges);
+});
+
+test('assigns separate lanes to nested branches in a twenty-node draft', () => {
+  const nodes = Array.from({ length: 20 }, (_, index) => ({
+    id: 'n' + index, position: position(0),
+    ...(index === 0 ? { type: 'manualTrigger', data: {} }
+      : index < 10 ? { type: 'condition', data: { field: 'test', operator: 'exists' } }
+        : { type: 'delay', data: { durationMs: 50 } }),
+  }));
+  const edges = nodes.slice(1).map((node, offset) => {
+    const index = offset + 1;
+    const source = nodes[Math.floor(index / 2)];
+    return { id: 'e' + index, source: source.id, target: node.id,
+      ...(source.type === 'condition' && { sourceHandle: index % 2 === 0 ? 'true' : 'false' }) };
+  });
+  const workflow = { name: 'Nested conditions', nodes, edges };
+  const graph = readGeneratedWorkflow({ workflow, configurationNeeded: [] }).graph;
+  const arranged = layoutGeneratedGraph(graph);
+  const locations = new Map(arranged.nodes.map(node => [node.id, node.position]));
+  for (const { source, target } of edges) assert.ok(locations.get(target).x - locations.get(source).x >= 250);
+  for (const [index, node] of arranged.nodes.entries()) {
+    for (const other of arranged.nodes.slice(index + 1)) {
+      assert.ok(Math.abs(node.position.x - other.position.x) >= 190 || Math.abs(node.position.y - other.position.y) >= 80);
+    }
+  }
+  assert.deepEqual(graphDraft(arranged).edges, edges);
+  assert.deepEqual(layoutGeneratedGraph({ nodes: [...graph.nodes].reverse(), edges: [...graph.edges].reverse() })
+    .nodes.map(node => node.position), [...arranged.nodes].reverse().map(node => node.position));
+});
+
+test('moves the palette and inspector to drawers as available width shrinks', async t => {
+  const editor = await mountEditor(t);
+  const palette = () => editor.container.querySelector('#editor-node-palette');
+  const inspector = () => editor.container.querySelector('#editor-inspector');
+  assert.equal(palette().tagName, 'ASIDE');
+  assert.equal(inspector().tagName, 'ASIDE');
+  await editor.resize(1000);
+  assert.equal(palette().tagName, 'DIALOG');
+  assert.equal(inspector().tagName, 'ASIDE');
+  await editor.resize(800);
+  assert.equal(inspector().tagName, 'DIALOG');
+  await editor.click('Show inspector');
+  assert.ok(inspector().open);
+  await editor.click('Execution Results', inspector());
+  assert.equal(inspector().querySelector('[role="tab"][aria-selected="true"]').textContent, 'Execution Results');
+  await editor.click('Node Settings', inspector());
+  assert.equal(inspector().querySelector('[role="tab"][aria-selected="true"]').textContent, 'Node Settings');
+});
+
+test('keeps saved manual positions on open, resize and undoing a generated layout', async t => {
+  const workflow = { ...saved, nodes: [{ ...saved.nodes[0], position: position(155, 236) }] };
+  const editor = await mountEditor(t, () => proposal, workflow);
+  const transform = () => editor.container.querySelector('.react-flow__node[data-id="existing"]').style.transform;
+  assert.equal(transform(), 'translate(155px,236px)');
+  await editor.resize(954);
+  assert.equal(transform(), 'translate(155px,236px)');
+  await editor.open();
+  await editor.generate();
+  await editor.click('Apply to Editor', editor.dialog());
+  await editor.click('Undo');
+  assert.equal(transform(), 'translate(155px,236px)');
   assert.equal(editor.dirty(), false);
 });
 

@@ -1,6 +1,6 @@
 import {
   Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow,
-  useReactFlow, type IsValidConnection, type OnConnect, type OnConnectEnd, type OnEdgesChange, type OnNodesChange, type XYPosition,
+  useNodesInitialized, useReactFlow, type FitViewOptions, type IsValidConnection, type OnConnect, type OnConnectEnd, type OnEdgesChange, type OnNodesChange, type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Focus, Map, Plus, Workflow as WorkflowIcon } from 'lucide-react';
@@ -20,7 +20,11 @@ const nodeTypes = {
 };
 const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 17, height: 17, color: '#a984df' } };
 const extent: [[number, number], [number, number]] = [[-MAX_COORDINATE, -MAX_COORDINATE], [MAX_COORDINATE, MAX_COORDINATE]];
-const fitOptions = { padding: .24, maxZoom: 1 };
+const fitPadding = { top: 64, right: 40, bottom: 54, left: 40 };
+const fitOptions = {
+  padding: { top: `${fitPadding.top}px`, right: `${fitPadding.right}px`, bottom: `${fitPadding.bottom}px`, left: `${fitPadding.left}px` },
+  minZoom: .015, maxZoom: 1,
+} satisfies FitViewOptions;
 
 type CanvasProps = {
   canvasRef: RefObject<HTMLDivElement | null>;
@@ -41,15 +45,19 @@ export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigge
   const [mapOpen, setMapOpen] = useState(false);
   const flow = useReactFlow<EditorNode, EditorEdge>();
   const { getNodes, getNodesBounds, getViewport, setViewport, fitView, viewportInitialized } = flow;
+  const nodesInitialized = useNodesInitialized();
   const reduce = useReducedMotion();
   const execution = useContext(CanvasExecutionContext);
   const lastFit = useRef(0);
 
   useEffect(() => {
-    if (!viewportInitialized || fitRequest === lastFit.current) return;
-    lastFit.current = fitRequest;
-    void fitView(fitOptions);
-  }, [fitRequest, fitView, viewportInitialized]);
+    if (!viewportInitialized || !nodesInitialized || fitRequest === lastFit.current) return;
+    const frame = requestAnimationFrame(() => {
+      lastFit.current = fitRequest;
+      void fitView(fitOptions);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitRequest, fitView, nodesInitialized, viewportInitialized]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -64,7 +72,6 @@ export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigge
         const nextHeight = canvas.clientHeight;
         if (!nextWidth || !nextHeight || (width === nextWidth && height === nextHeight)) return;
         const view = getViewport();
-        const margin = 16;
         const nodes = getNodes();
         const bounds = getNodesBounds(nodes);
         const left = bounds.x * view.zoom;
@@ -77,14 +84,15 @@ export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigge
         const centeredY = view.y + (nextHeight - height) / 2;
         width = nextWidth;
         height = nextHeight;
-        if (wasVisible && (right - left > width - margin * 2 || bottom - top > height - margin * 2)) {
+        if (wasVisible && (right - left > width - fitPadding.left - fitPadding.right ||
+          bottom - top > height - fitPadding.top - fitPadding.bottom)) {
           void fitView({ ...fitOptions, duration: 0 });
           return;
         }
         // Keep the current zoom and center unless translating the graph avoids clipping.
         void setViewport({
-          x: wasVisible ? Math.max(margin - left, Math.min(centeredX, width - margin - right)) : centeredX,
-          y: wasVisible ? Math.max(margin - top, Math.min(centeredY, height - margin - bottom)) : centeredY,
+          x: wasVisible ? Math.max(fitPadding.left - left, Math.min(centeredX, width - fitPadding.right - right)) : centeredX,
+          y: wasVisible ? Math.max(fitPadding.top - top, Math.min(centeredY, height - fitPadding.bottom - bottom)) : centeredY,
           zoom: view.zoom,
         });
       });
@@ -133,7 +141,8 @@ export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigge
         onPaneClick={() => setConnectionFeedback('')}
         onNodeClick={(_, node) => { if (execution?.statuses.has(node.id)) execution.inspect(node.id); }}
         nodeExtent={extent} defaultEdgeOptions={edgeOptions}
-        forceColorMode="dark" minZoom={.25} maxZoom={2} fitView fitViewOptions={fitOptions}
+        style={{ position: 'absolute', inset: 0 }}
+        forceColorMode="dark" minZoom={fitOptions.minZoom} maxZoom={2} fitView fitViewOptions={fitOptions}
         edgesReconnectable={false} zoomOnScroll={false} snapToGrid={snap} snapGrid={[GRID_SPACING, GRID_SPACING]}
         deleteKeyCode={null} connectionRadius={23}
         aria-label="Workflow graph"
