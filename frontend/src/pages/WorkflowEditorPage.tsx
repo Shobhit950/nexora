@@ -3,11 +3,13 @@ import {
   type OnEdgesChange, type OnNodesChange, type XYPosition,
 } from '@xyflow/react';
 import { isAxiosError } from 'axios';
-import { ArrowLeft, Check, CircleAlert, Grid2X2, LoaderCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, Save, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { ArrowLeft, Check, CircleAlert, Grid2X2, LoaderCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, Save, Sparkles, Undo2 } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useBlocker, useOutletContext, useParams } from 'react-router-dom';
 import { authError, readSession } from '../auth/api';
 import { WorkflowStatusBadge } from '../components/dashboard/WorkflowStatusBadge';
+import { AiWorkflowDialog } from '../components/workflow-editor/AiWorkflowDialog';
+import { layoutGeneratedGraph } from '../components/workflow-editor/generatedLayout';
 import {
   createEdge, createNode, executionGraphHint, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
   type ConnectionEndpoints, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
@@ -26,13 +28,8 @@ import './workflowExecution.css';
 
 const workflowsPath = '/dashboard/workflows';
 const interruptedDrafts = new Map<string, { ownerId: string; graph: EditorGraph }>();
-const compactEditor = '(max-width: 1249px)';
-const getCompactEditor = () => window.matchMedia(compactEditor).matches;
-function subscribeCompactEditor(update: () => void) {
-  const media = window.matchMedia(compactEditor);
-  media.addEventListener('change', update);
-  return () => media.removeEventListener('change', update);
-}
+const inspectorDockMinWidth = 900;
+const paletteDockMinWidth = 1_120;
 
 function LeaveEditorDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -77,15 +74,18 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
     edges: workflow.edges,
   }));
   const [snap, setSnap] = useState(false);
-  const compact = useSyncExternalStore(subscribeCompactEditor, getCompactEditor);
+  const [editorWidth, setEditorWidth] = useState(Infinity);
   const [paletteDocked, setPaletteDocked] = useState(true);
   const [inspectorDocked, setInspectorDocked] = useState(true);
   const [drawer, setDrawer] = useState<'palette' | 'inspector' | null>(null);
   const [focusMode, setFocusMode] = useState(false);
-  const [inspectorWidth, setInspectorWidth] = useState(310);
+  const [inspectorWidth, setInspectorWidth] = useState(320);
   const [tab, setTab] = useState<'settings' | 'results'>('settings');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [aiDialog, setAiDialog] = useState(false);
+  const [aiDraftNeedsSave, setAiDraftNeedsSave] = useState(false);
+  const [fitRequest, setFitRequest] = useState(0);
   const runRequest = useRef<AbortController | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
@@ -94,11 +94,12 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const [inspectTarget, setInspectTarget] = useState<{ nodeId: string } | null>(null);
   const { screenToFlowPosition } = useReactFlow<EditorNode, EditorEdge>();
   const { setHasUnsavedChanges, setEditorFocus } = useOutletContext<DashboardOutletContext>();
-  const paletteOverlay = compact || focusMode;
+  const inspectorOverlay = editorWidth < inspectorDockMinWidth;
+  const paletteOverlay = editorWidth < paletteDockMinWidth || focusMode;
   const paletteOpen = paletteOverlay ? drawer === 'palette' : paletteDocked;
-  const inspectorOpen = compact ? drawer === 'inspector' : inspectorDocked;
+  const inspectorOpen = inspectorOverlay ? drawer === 'inspector' : inspectorDocked;
 
-  const dirty = signature !== savedBaseline.signature;
+  const dirty = signature !== savedBaseline.signature || aiDraftNeedsSave;
   const webhookGraph = graph.nodes.some(node => node.type === 'webhookTrigger');
   const graphHint = useMemo(() => executionGraphHint(graphDraft(graph), savedBaseline.edges), [graph, savedBaseline.edges]);
   const report = execution?.phase === 'report' ? execution.report : null;
@@ -106,9 +107,9 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const inspectNode = useCallback((nodeId: string) => {
     setInspectTarget({ nodeId });
     setTab('results');
-    if (compact) setDrawer('inspector');
+    if (inspectorOverlay) setDrawer('inspector');
     else setInspectorDocked(true);
-  }, [compact]);
+  }, [inspectorOverlay]);
   const canvasExecution = useMemo(() => report && !graphChanged ? {
     statuses: new Map(report.nodes.map(node => [node.nodeId, node.status])),
     inspect: inspectNode,
@@ -116,6 +117,17 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
 
   useLayoutEffect(() => { latestGraph.current = graph; }, [graph]);
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const measure = () => {
+      if (editor.clientWidth > 0) setEditorWidth(editor.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     if (!focusMode) return;
     setEditorFocus(true);
@@ -232,6 +244,26 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
     return () => document.removeEventListener('keydown', listener);
   }, []);
 
+  function applyAiDraft(nextGraph: EditorGraph) {
+    const laidOut = layoutGeneratedGraph(nextGraph);
+    changeGraph(() => laidOut);
+    // An identical generated graph still needs an explicit save to finish applying the draft.
+    setAiDraftNeedsSave(graphSignature(graphDraft(laidOut)) === savedBaseline.signature);
+    setFitRequest(value => value + 1);
+    setInspectTarget(null);
+    setTab('settings');
+    setError('');
+    setShowRecoveryNotice(false);
+    setAiDialog(false);
+  }
+
+  function recoverExpiredSession(error: unknown) {
+    if (dirty && !discarded.current && isAxiosError(error) && error.response?.status === 401 && !readSession().user) {
+      // AuthGate can leave the editor when refresh expires. Keep the draft in this tab for the same owner.
+      interruptedDrafts.set(workflow.id, { ownerId: workflow.userId, graph: latestGraph.current });
+    }
+  }
+
   async function save() {
     if (!dirty || saving.current) return null;
     const prepared = prepareGraph(graphDraft(graph), savedBaseline.edges);
@@ -250,13 +282,11 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
         edges: saved.edges,
       };
       setSavedBaseline(baseline);
+      setAiDraftNeedsSave(false);
       setShowRecoveryNotice(false);
       return baseline.signature;
     } catch (error) {
-      if (!discarded.current && isAxiosError(error) && error.response?.status === 401 && !readSession().user) {
-        // AuthGate can leave the editor when refresh expires. Keep the draft in this tab for the same owner.
-        interruptedDrafts.set(workflow.id, { ownerId: workflow.userId, graph: latestGraph.current });
-      }
+      recoverExpiredSession(error);
       setError(authError(error, 'Unable to save the workflow. Your changes are still here. Try again.').message);
       return null;
     } finally {
@@ -277,7 +307,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
       setRunDialog(false);
       setInspectTarget(null);
       setTab('results');
-      if (!getCompactEditor()) setInspectorDocked(true);
+      if ((editorRef.current?.clientWidth || editorWidth) >= inspectorDockMinWidth) setInspectorDocked(true);
       setExecution({ phase: 'running' });
       const result = await runWorkflow(workflow.id, input, controller.signal);
       if (!controller.signal.aborted) showFinishedExecution({ phase: 'report', report: result, signature: executedSignature });
@@ -292,7 +322,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   function showFinishedExecution(result: Exclude<ExecutionPanelState, { phase: 'running' }>) {
     setExecution(result);
     setTab('results');
-    if (getCompactEditor()) setDrawer('inspector');
+    if ((editorRef.current?.clientWidth || editorWidth) < inspectorDockMinWidth) setDrawer('inspector');
     else setInspectorDocked(true);
   }
 
@@ -326,7 +356,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
             </button><span role="tooltip" aria-hidden="true">{paletteOpen ? 'Hide node palette' : 'Show node palette'}</span></span>
             <span className="editor-tool"><button type="button" className="editor-button editor-icon-button" aria-label={inspectorOpen ? 'Hide inspector' : 'Show inspector'}
               aria-expanded={inspectorOpen} aria-controls="editor-inspector"
-              onClick={() => compact ? setDrawer(inspectorOpen ? null : 'inspector') : setInspectorDocked(!inspectorDocked)}>
+              onClick={() => inspectorOverlay ? setDrawer(inspectorOpen ? null : 'inspector') : setInspectorDocked(!inspectorDocked)}>
               {inspectorOpen ? <PanelRightClose size={17} aria-hidden="true" /> : <PanelRightOpen size={17} aria-hidden="true" />}
             </button><span role="tooltip" aria-hidden="true">{inspectorOpen ? 'Hide inspector' : 'Show inspector'}</span></span>
             <button type="button" className="editor-button" aria-pressed={focusMode} onClick={() => { setDrawer(null); setFocusMode(!focusMode); }}>
@@ -338,6 +368,8 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
             <span className="editor-save-state" data-dirty={dirty} role="status">
               {busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : <><Check size={15} aria-hidden="true" /> Saved</>}
             </span>
+            <button type="button" className="editor-button" aria-haspopup="dialog" disabled={busy || runBusy}
+              onClick={() => setAiDialog(true)}><Sparkles size={16} aria-hidden="true" /> Generate with AI</button>
             <button type="button" className="editor-button editor-button-primary" disabled={!dirty || busy || runBusy} onClick={() => void save()}>
               {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}
               {busy ? 'Saving...' : 'Save workflow'}
@@ -358,13 +390,13 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
           <NodePalette count={graph.nodes.length} onAdd={kind => { addFromPalette(kind); if (paletteOverlay) setDrawer(null); }} />
         </EditorDock>
         <CanvasExecutionContext.Provider value={canvasExecution}>
-          <WorkflowCanvas canvasRef={canvasRef} graph={graph} snap={snap} onAdd={addNode}
+          <WorkflowCanvas canvasRef={canvasRef} graph={graph} snap={snap} fitRequest={fitRequest} onAdd={addNode}
             onAddTrigger={() => addFromPalette('manualTrigger')}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
             onConnect={connect} isValidConnection={connection => isValidConnection(connection, graph)} />
         </CanvasExecutionContext.Provider>
-        <EditorDock id="editor-inspector" label="Workflow inspector" overlay={compact} open={inspectorOpen} onClose={() => setDrawer(null)}>
-          {!compact && <InspectorResize width={inspectorWidth} onChange={setInspectorWidth} />}
+        <EditorDock id="editor-inspector" label="Workflow inspector" overlay={inspectorOverlay} open={inspectorOpen} onClose={() => setDrawer(null)}>
+          {!inspectorOverlay && <InspectorResize width={inspectorWidth} onChange={setInspectorWidth} />}
           <InspectorTabs tab={tab} onChange={next => { setInspectTarget(null); setTab(next); }}
             settings={<NodeInspector graph={graph} workflowId={workflow.id} dirty={dirty} onConnect={connect} onRemove={removeSelection} onFinishEdit={finishEdit}
               onUpdate={(updated, group) => changeGraph(current => ({
@@ -375,6 +407,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
               inspectTarget={inspectTarget} active={inspectorOpen && tab === 'results'} />} />
         </EditorDock>
       </div>
+      {aiDialog && <AiWorkflowDialog dirty={dirty} onApply={applyAiDraft} onClose={() => setAiDialog(false)} onRequestError={recoverExpiredSession} />}
       {runDialog && <WorkflowRunDialog text={runInput} dirty={dirty} saving={runBusy} saveError={dirty ? error : ''}
         onTextChange={setRunInput} onCancel={() => setRunDialog(false)} onRun={input => void startRun(input)} />}
       {blocker.state === 'blocked' && <LeaveEditorDialog onStay={blocker.reset} onLeave={() => {

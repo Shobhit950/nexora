@@ -9,6 +9,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      '/api/ai': { target: 'http://localhost:8000' },
       '/api/workflows': { target: 'http://localhost:8000' },
       '/api/executions': { target: 'http://localhost:8000' },
       '/api/webhooks': { target: 'http://localhost:8000' },

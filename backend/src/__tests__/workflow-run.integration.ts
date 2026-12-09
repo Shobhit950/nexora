@@ -637,6 +637,37 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
       assert.deepEqual(transport.requests.slice(sentBefore).map(request => request.message), messages);
     }
   });
+  await t.test('AI generation returns an unsaved draft accepted by workflow CRUD', async sub => {
+    const draft = { name: 'AI sales workflow', ...salesNotificationGraph('manualTrigger') };
+    sub.mock.property(process, 'env', {
+      ...process.env, AI_PROVIDER: 'openrouter', OPENROUTER_API_KEY: 'sk-or-v1-integration-test-only', OPENROUTER_MODEL: 'example/test-model',
+    });
+    const realFetch = globalThis.fetch;
+    let providerCalls = 0;
+    sub.mock.method(globalThis, 'fetch', async (resource: string | URL | Request, init?: RequestInit) => {
+      const target = String(resource);
+      if (target.startsWith(server.url + '/')) return realFetch(resource, init);
+      assert.equal(target, 'https://openrouter.ai/api/v1/chat/completions');
+      providerCalls++;
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ status: 'draft', workflow: draft }) } }] });
+    });
+    const generated = await api('/ai/workflows/generate', { method: 'POST', ...json({
+      prompt: `Save a lead, send a welcome email, and notify ${salesRecipient} if the budget exceeds 50000.`,
+    }, owner.token) });
+    assert.equal(generated.status, 200);
+    const { workflow } = await generated.json() as { workflow: typeof draft };
+    assert.deepEqual(workflow, draft);
+    assert.equal(providerCalls, 1);
+    assert.deepEqual(await db.select().from(workflows).where(and(eq(workflows.userId, owner.id), eq(workflows.name, draft.name))), []);
+
+    const created = await api('/workflows', { method: 'POST', ...json({ name: workflow.name }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const saved = await api('/workflows/' + id, { method: 'PATCH', ...json(workflow, owner.token) });
+    assert.equal(saved.status, 200);
+    const { name, nodes, edges } = await saved.json() as typeof draft;
+    assert.deepEqual({ name, nodes, edges }, draft);
+  });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);
   assert.equal((await api('/auth/refresh', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 401);
 
