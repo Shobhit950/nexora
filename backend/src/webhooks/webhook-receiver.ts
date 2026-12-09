@@ -3,6 +3,8 @@ import { db } from '../config/db';
 import { webhookDeliveries as deliveries, webhookRegistrations as registrations, webhookSigningKeys as keys } from '../db/schema';
 import { executeWebhookWorkflow } from '../engine/execution-engine';
 import { saveExecution } from '../services/execution-history.service';
+import { workflowEmailSender } from '../services/email.service';
+import { workflowLeadWriter } from '../services/lead.service';
 import { getWorkflow } from '../services/workflow.service';
 import { decryptWebhookSecret, webhookEncryptionKey } from './webhook-encryption';
 import { WebhookError } from './webhook-error';
@@ -109,7 +111,12 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
   if (!claimedId) throw retryLater();
   const claim = claimedId;
   const workflow = await getWorkflow(registration.userId, registration.workflowId);
-  const result = workflow && await executeWebhookWorkflow(workflow, event);
+  const result = workflow && await executeWebhookWorkflow(
+    workflow, event, undefined, workflowLeadWriter(workflow),
+    workflowEmailSender({
+      ownerId: workflow.userId, workflowId: workflow.id, executionId: claim, trigger: 'webhook',
+    }),
+  );
   if (!workflow || !result || (result.status === 'failed' && result.error.code === 'INVALID_GRAPH')) {
     await db.update(deliveries).set({ state: 'rejected' }).where(eq(deliveries.id, claim));
     throw new RegistrationError(422, 'Webhook workflow is unavailable.');

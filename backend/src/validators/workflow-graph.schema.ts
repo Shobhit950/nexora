@@ -4,6 +4,8 @@ import type { WorkflowEdge } from '../db/workflow.types';
 import { validateMappingJson } from '../mapping/mapping-json';
 import { mappingConfigSchema, maxMappingConfigurationBytes, type MappingConfig } from '../mapping/mapping.schema';
 import { httpRequestConfigSchema } from './http-request.schema';
+import { saveLeadConfigSchema } from './save-lead.schema';
+import { sendEmailConfigSchema } from './send-email.schema';
 
 const graphId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
@@ -35,6 +37,8 @@ const nodeSchema = z.discriminatedUnion('type', [
   }),
   mappingNodeSchema,
   conditionNodeSchema,
+  z.strictObject({ ...nodeFields, type: z.literal('saveLead'), data: saveLeadConfigSchema }),
+  z.strictObject({ ...nodeFields, type: z.literal('sendEmail'), data: sendEmailConfigSchema }),
 ]);
 
 const edgeSchema = z.strictObject({

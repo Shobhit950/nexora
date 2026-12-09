@@ -1,6 +1,7 @@
 import { httpHeaderNames, type HttpRequestConfig } from '../../services/workflowApi';
 import type { WorkflowJson } from '../../services/workflowExecution';
 import { workflowJsonProblem } from './executionPresentation';
+import { containsCredential, looksLikeCredential } from './workflowCredentials';
 
 export type HttpRequestDraft = Omit<HttpRequestConfig, 'headers' | 'requestBody' | 'timeoutMs'> & {
   headers: NonNullable<HttpRequestConfig['headers']>;
@@ -19,24 +20,6 @@ export function hydrateHttpRequest(data: HttpRequestConfig): HttpRequestDraft {
 }
 
 // Local feedback mirrors the server's static configuration checks. Destination checks run on the server.
-const credentialNames = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'password', 'passwd', 'passphrase',
-  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'apitoken', 'sessiontoken', 'apikey',
-  'secret', 'clientsecret', 'privatekey', 'secretkey', 'credential', 'credentials',
-]);
-
-function looksLikeCredential(value: string) {
-  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
-}
-
-function containsCredential(value: WorkflowJson): boolean {
-  if (typeof value === 'string') return looksLikeCredential(value);
-  if (value === null || typeof value !== 'object') return false;
-  if (Array.isArray(value)) return value.some(containsCredential);
-  return Object.entries(value).some(([key, field]) =>
-    credentialNames.has(key.toLowerCase().replace(/[^a-z0-9]/g, '')) || containsCredential(field));
-}
-
 export function prepareHttpRequest(draft: HttpRequestDraft) {
   const errors: Partial<Record<'url' | 'headers' | 'requestBody' | 'timeoutMs', string>> = {};
   const url = draft.url.trim();

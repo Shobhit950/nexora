@@ -62,12 +62,71 @@ Start the backend against the local PostgreSQL database with the existing migrat
 4. Send `POST /api/workflows/{id}/run` with `Content-Type: application/json` and `{"input":{"text":"hello nexora"}}`. Expect HTTP 200, `output.text` set to `HELLO NEXORA`, and results ordered `start`, `uppercase`, `wait`.
 5. Try `{"input":{"text":42}}` to see an HTTP 400 report with `INVALID_TRANSFORM_INPUT`. To test cancellation by deadline, save the same graph with a delay greater than 5,000 ms, then run again. Expect HTTP 504 and a cancelled delay result.
 
+## Send Email
+
+**Send Email** sends one plain-text transactional message through Resend. The recipient can come from the incoming JSON or a fixed address.
+
+| Setting | Value |
+| --- | --- |
+| Source path | Set `recipientPath` to one field path, such as `email` or `data.email`. At runtime it must resolve to one email address. Existing nodes use this mode. |
+| Fixed email address | Set `recipientMode` to `static` and `recipientEmail` to one email address. The server validates the address when saving the workflow. |
+| `subject` | A single-line subject template of up to 200 characters. |
+| `text` | A plain-text body template of up to 5,000 characters. Line feeds and tabs are allowed. |
+
+Each template accepts up to 16 placeholders such as `{{name}}`, `{{items[0].label}}`, or `{{saveLead.id}}`. Braces are reserved for placeholders. Values come from the previous node's actual JSON output. Strings, finite numbers, and booleans can be interpolated. Each value is limited to 1,000 characters, and the rendered subject and body must still fit their limits. Missing fields, nulls, containers, control characters in headers, credential paths, and recognizable credentials fail the step before sending. Keep secrets out of free-form template text and runtime fields.
+
+### Backend configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `EMAIL_SEND_MODE` | `disabled` by default. Set `test` or `live` explicitly. Unknown values fail closed. |
+| `RESEND_API_KEY` | Server-only Resend API key. Use a key with sending permission. |
+| `EMAIL_FROM` | One sender mailbox that Resend authorizes, without a display name. |
+| `EMAIL_TEST_RECIPIENTS` | Comma-separated exact approved addresses for test mode, for both trigger types. |
+| `EMAIL_WEBHOOK_RECIPIENTS` | Comma-separated exact approved addresses for live webhook workflows. An empty list blocks live webhook sends. |
+
+Each list supports up to 32 mailboxes. Domains are compared case-insensitively and local parts must match exactly. Test mode only sends to its allowlist. Use Resend's simulation addresses for testing since other approved mailboxes can receive real mail. SDK debug logging must stay off so provider error bodies stay out of logs. [Resend test addresses](https://resend.com/docs/dashboard/emails/send-test-emails)
+
+An owner can attempt five sends per minute, across manual and webhook runs, with a shared limit of 20 per backend process per minute. These fixed-window counters reset on restart and are independent across instances. Provider failures and cancellations after dispatch count toward the quota.
+
+A successful node appends `sendEmail: { "status": "accepted" }`, or the next free numbered key if the input already contains that field. Arrays and scalar inputs are preserved under `input`. Acceptance means Resend acknowledged the request. Final delivery and inbox placement are unconfirmed. Persisted execution history retains redacted payload summaries. The email content, recipient, provider ID, API key, and provider error body are omitted from those summaries.
+
+The provider idempotency key combines the server-generated execution identity, owner, workflow, trigger, and node ID. A verified webhook uses its PostgreSQL claim ID. Attempts with the same identity and message reuse the key within Resend's 24-hour window. Nexora performs no automatic retry. Starting another manual run or sending a new webhook delivery creates a different execution and can send another email. Cancellation or a lost response can leave acceptance unknown, and a later workflow failure cannot undo an accepted send. [Resend idempotency keys](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
+### Manual smoke test
+
+1. Use a local PostgreSQL database with existing migrations through `0005_add_leads.sql` applied. In the backend process environment or your private `backend/.env`, set the variables below and substitute a sender and API key authorized by Resend. Restart both the backend and frontend after updating the code. The standard dev command is `npm run dev` in each directory.
+
+   ```dotenv
+   EMAIL_SEND_MODE=test
+   EMAIL_TEST_RECIPIENTS=delivered@resend.dev
+   EMAIL_FROM=onboarding@resend.dev
+   RESEND_API_KEY=<your private sending key>
+   ```
+
+2. In the editor, connect **Manual Trigger → Save Lead → Send Email → Condition**. Use the Save Lead defaults. In the first Send Email, choose **Source path**, set the path to `email`, the subject to `Welcome {{name}}`, and the body to `Lead ID {{saveLead.id}}`.
+3. Enter `{"field":"budget","operator":"greaterThan","value":50000}` in the Condition settings. Add a second Send Email and connect it to the Condition’s **True** output. Leave **False** unconnected. Choose **Fixed email address**, enter `delivered@resend.dev`, set the subject to `Sales lead for {{name}}`, and set the body to `Budget {{budget}}`. Select **Save workflow**.
+4. Select **Run Workflow** and enter `{"name":"Demo Lead","email":"delivered@resend.dev","budget":75000}`. Expect a true Condition and both email steps marked **Accepted by the email provider**. Repeat with `{"name":"Demo Lead","email":"delivered@resend.dev","budget":30000}`. Expect a false Condition and only the welcome email step in the run. Verify both decisions and the redacted payloads in **Executions**.
+5. Clear the fixed address or enter `invalid` and attempt to save. Expect a recipient validation message. Restore `delivered@resend.dev` before running again.
+
+### Signed webhook smoke test
+
+1. Build the same graph with a **Webhook Trigger** in place of the Manual Trigger. Use `data.name`, `data.email`, and `data.budget` in Save Lead. Use `data.email` in the welcome email, `{{data.name}}` and `{{data.budget}}` in the templates, and `data.budget` in the Condition. Keep `{{saveLead.id}}` in the welcome body. [Configure webhook signing](WEBHOOK_TRIGGER.md#registration-and-local-signing), save the graph, register event type `demo.email` with fields `{"email":"string","name":"string","budget":"number"}`, and enable it.
+2. Use the local [webhook signing helper](WEBHOOK_TRIGGER.md#registration-and-local-signing) with your registration URL, key ID, and signing secret. Save the JSON below as the event file and send it with a fresh delivery ID. Change `75000` to `30000` and send again with a different fresh delivery ID. Expect HTTP 200 for each and verify the same branch decisions and email steps in **Executions**.
+
+   ```json
+   {"type":"demo.email","data":{"email":"delivered@resend.dev","name":"Demo Lead","budget":75000}}
+   ```
+
+If you just ran the manual smoke test with the same account, wait for the next minute to start before sending these events so the runs fit within the shared owner limit.
+
 ## Automated checks
 
 Run these from `backend`.
 
-- `npm test` builds the backend and runs the database-independent engine, HTTP, webhook, mapping, condition, planner, and history tests. The workflow API tests use the real JWT middleware and engine with mocked persistence.
-- `npm run test:integration` requires the configured, migrated development PostgreSQL database. It creates isolated test accounts, verifies workflow execution, history, analytics, ownership and session routes, and removes its fixtures.
+- `npm test` builds the backend and runs the database-independent engine, HTTP, email, webhook, mapping, condition, planner, and history tests. The workflow API tests use the real JWT middleware and engine with mocked persistence.
+- Run `npm run test:integration` with `DATABASE_URL` pointing to an isolated, migrated test database. The suite creates and removes its own fixtures, exercises both delivery paths, and mocks the Resend transport.
+- Run `npm run test:editor` from `frontend` to check Send Email settings validation, save/reload, and undo/redo.
 
 ## Execution history storage
 

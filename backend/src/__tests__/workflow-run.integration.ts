@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { EventEmitter, once } from 'node:events';
 import { Agent as HttpsAgent } from 'node:https';
+import { performance } from 'node:perf_hooks';
 import { Duplex } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -12,10 +13,12 @@ import app from '../app';
 import { db } from '../config/db';
 import * as historyMapper from '../db/execution-history.mapper';
 import type { ExecutionAnalyticsResponse, ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
-import { executions, users, workflows } from '../db/schema';
+import { executions, leads, users, workflows } from '../db/schema';
 import type { WorkflowConfiguration } from '../db/workflow.types';
 import * as delayExecutor from '../engine/executors/delay.executor';
 import type { WorkflowRunReport } from '../services/workflow-run.service';
+import { workflowLeadWriter } from '../services/lead.service';
+import { mockResend, salesNotificationGraph, salesRecipient } from './email.fixtures';
 import { executionGraph, httpExecutionGraph, json, startTestServer } from './workflow-run.fixtures';
 
 function refreshCookie(response: Response) {
@@ -483,6 +486,155 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
         assert.deepEqual(step.output, redacted);
       }
       assert.doesNotMatch(JSON.stringify(historical), /branch-sensitive-fixture|record\.label|MATCH|different|selectedEdge/);
+    }
+  });
+  await t.test('Save Lead stores sanitized values under the authenticated workflow owner', async () => {
+    const created = await api('/workflows', { method: 'POST', ...json({ name: 'Lead intake' }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const position = { x: 0, y: 0 };
+    const config = { namePath: 'contact.name', emailPath: 'contact.email', budgetPath: 'amounts[0]' };
+    const graph = {
+      nodes: [
+        { id: 'start', type: 'manualTrigger', position, data: {} },
+        { id: 'lead', type: 'saveLead', position, data: config },
+        { id: 'downstream', type: 'delay', position, data: { durationMs: 1 } },
+      ],
+      edges: [{ id: 'first', source: 'start', target: 'lead' }, { id: 'next', source: 'lead', target: 'downstream' }],
+    };
+    const path = '/workflows/' + id;
+    assert.equal((await api(path, { method: 'PATCH', ...json(graph, owner.token) })).status, 200);
+    const input = {
+      contact: { name: '  Manual Lead Fixture  ', email: 'manual-lead@example.test' },
+      amounts: [1234.56], userId: other.id, extra: 'manual-secret-marker',
+    };
+    const run = (token?: string, payload = input) => api(path + '/run', { method: 'POST', ...json({ input: payload }, token) });
+    assert.equal((await run()).status, 401);
+    assert.equal((await run(other.token)).status, 404);
+    const rejected = await run(owner.token, { ...input, amounts: [-1] });
+    assert.equal(rejected.status, 500);
+    assert.deepEqual(await db.select().from(leads).where(eq(leads.workflowId, id)), []);
+    const response = await run(owner.token);
+    assert.equal(response.status, 200);
+    const report = await response.json() as WorkflowRunReport;
+    assert.ok(report.status === 'success' && report.executionId);
+    const [lead, ...duplicates] = await db.select().from(leads).where(eq(leads.workflowId, id));
+    assert.ok(lead);
+    assert.deepEqual(duplicates, []);
+    assert.deepEqual({ ...lead, id: undefined, createdAt: undefined }, {
+      id: undefined, createdAt: undefined, workflowId: id, userId: owner.id,
+      name: 'Manual Lead Fixture', email: 'manual-lead@example.test', budget: 1234.56,
+    });
+    const output = { ...input, saveLead: { id: lead.id, status: 'saved' } };
+    assert.deepEqual(report.nodes.at(-1)?.input, output);
+    assert.deepEqual(report.output, output);
+    const history = await details(report.executionId);
+    assert.deepEqual(history.steps[1]?.output, redacted);
+    assert.doesNotMatch(JSON.stringify(history), /Manual Lead Fixture|manual-lead@example|1234\.56|manual-secret-marker/);
+    assert.equal((await api('/executions/' + report.executionId, { headers: otherAuth })).status, 404);
+    const values = { name: lead.name, email: lead.email, budget: lead.budget };
+    await assert.rejects(workflowLeadWriter({ id, userId: other.id })(values, new AbortController().signal),
+      { message: 'Save Lead requires an authorized workflow.' });
+    await assert.rejects(db.insert(leads).values({ ...values, workflowId: id, userId: other.id }),
+      (error: unknown) => error instanceof Error && (error.cause as { code?: string })?.code === '23503');
+    await assert.rejects(workflowLeadWriter({ id, userId: owner.id })({ ...values, budget: -1 }, new AbortController().signal),
+      { message: 'Save Lead could not store the lead.' });
+    await db.transaction(async tx => {
+      await tx.select({ id: workflows.id }).from(workflows).where(eq(workflows.id, id)).for('update');
+      const deadline = performance.now() + 250;
+      await assert.rejects(workflowLeadWriter({ id, userId: owner.id })(values, new AbortController().signal, deadline),
+        /Save Lead (could not store the lead|timed out)\./);
+    });
+    assert.equal((await db.select().from(leads).where(eq(leads.workflowId, id))).length, 1);
+    assert.equal((await api(path, { method: 'DELETE', headers: auth })).status, 204);
+    assert.deepEqual(await db.select().from(leads).where(eq(leads.workflowId, id)), []);
+  });
+  await t.test('Send Email uses Save Lead output and keeps history owner-scoped and redacted', async sub => {
+    const transport = mockResend(sub);
+    const created = await api('/workflows', { method: 'POST', ...json({ name: 'Lead Email test' }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const path = '/workflows/' + id;
+    const position = { x: 0, y: 0 };
+    const graph = {
+      nodes: [
+        { id: 'start', type: 'manualTrigger', position, data: {} },
+        { id: 'lead', type: 'saveLead', position, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } },
+        { id: 'send', type: 'sendEmail', position, data: {
+          recipientPath: 'email', subject: 'Lead for {{name}}', text: 'Private body marker. Lead identifier {{saveLead.id}}',
+        } },
+      ],
+      edges: [{ id: 'first', source: 'start', target: 'lead' }, { id: 'next', source: 'lead', target: 'send' }],
+    };
+    assert.equal((await api(path, { method: 'PATCH', ...json(graph, owner.token) })).status, 200);
+    const input = { name: 'Manual Mail Fixture', email: 'delivered@resend.dev', budget: 72, ownerId: other.id };
+    const run = (token?: string) => api(path + '/run', { method: 'POST', ...json({ input }, token) });
+    assert.equal((await run()).status, 401);
+    assert.equal((await run(other.token)).status, 404);
+    assert.equal(transport.requests.length, 0);
+    assert.deepEqual(await db.select().from(leads).where(eq(leads.workflowId, id)), []);
+
+    const response = await run(owner.token);
+    assert.equal(response.status, 200);
+    const report = await response.json() as WorkflowRunReport;
+    assert.ok(report.status === 'success' && report.executionId);
+    const [lead] = await db.select().from(leads).where(eq(leads.workflowId, id));
+    assert.ok(lead && lead.userId === owner.id);
+    assert.deepEqual(report.output, { ...input, saveLead: { id: lead.id, status: 'saved' }, sendEmail: { status: 'accepted' } });
+    assert.deepEqual(transport.requests[0]?.message, {
+      from: 'sender@example.test', to: input.email, subject: 'Lead for Manual Mail Fixture',
+      text: 'Private body marker. Lead identifier ' + lead.id,
+    });
+    const history = await details(report.executionId);
+    assert.deepEqual(history.steps.map(({ nodeType, input, output }) => [nodeType, input, output]), [
+      ['manualTrigger', redacted, redacted], ['saveLead', redacted, redacted], ['sendEmail', redacted, redacted],
+    ]);
+    assert.doesNotMatch(JSON.stringify(history), /delivered@resend|Manual Mail Fixture|Private body marker|mock-provider-id|re_fake_test_only/);
+    assert.equal((await api('/executions/' + report.executionId, { headers: otherAuth })).status, 404);
+    assert.equal((await run(owner.token)).status, 200);
+    assert.equal(transport.requests.length, 2);
+    assert.notEqual(transport.requests[0]?.key, transport.requests[1]?.key);
+  });
+  await t.test('manual runs notify sales only when the saved lead budget exceeds 50000', async sub => {
+    const transport = mockResend(sub);
+    const email = 'delivered@resend.dev';
+    process.env.EMAIL_TEST_RECIPIENTS = `${email},${salesRecipient}`;
+    const created = await api('/workflows', { method: 'POST', ...json({ name: 'Sales notification test' }, owner.token) });
+    assert.equal(created.status, 201);
+    const { id } = await created.json() as { id: string };
+    const path = '/workflows/' + id;
+    const graph = salesNotificationGraph('manualTrigger');
+    const save = (body: unknown) => api(path, { method: 'PATCH', ...json(body, owner.token) });
+    for (const recipientEmail of [undefined, 'malformed']) {
+      const nodes = graph.nodes.map(node => node.id === 'sales' ? { ...node, data: { ...node.data, recipientEmail } } : node);
+      const invalid = await save({ ...graph, nodes });
+      assert.equal(invalid.status, 400);
+      assert.deepEqual(await invalid.json(), { error: 'Invalid workflow request', fields: ['nodes.4.data.recipientEmail'] });
+    }
+    assert.equal((await save(graph)).status, 200);
+    const reloaded = await api(path, { headers: auth });
+    assert.equal(reloaded.status, 200);
+    assert.deepEqual((await reloaded.json() as typeof graph).nodes, graph.nodes);
+
+    for (const [budget, notify] of [[75_000, true], [30_000, false]] as const) {
+      const sentBefore = transport.requests.length;
+      const response = await api(path + '/run', { method: 'POST', ...json({ input: { name: 'Sales Fixture', email, budget } }, owner.token) });
+      assert.equal(response.status, 200);
+      const report = await response.json() as WorkflowRunReport;
+      assert.ok(report.status === 'success' && report.executionId);
+      const expectedSteps = ['start', 'lead', 'welcome', 'budget', ...(notify ? ['sales'] : [])];
+      assert.deepEqual(report.nodes.map(node => node.nodeId), expectedSteps);
+      const history = await details(report.executionId);
+      assert.deepEqual(history.steps.map(step => step.nodeId), expectedSteps);
+      assert.equal(history.steps.find(step => step.nodeId === 'budget')?.conditionResult, notify);
+      assert.doesNotMatch(JSON.stringify(report), /sales@example\.test|mock-provider-id|re_fake_test_only/);
+      assert.doesNotMatch(JSON.stringify(history), /sales@example\.test|delivered@resend|Sales Fixture|mock-provider-id|re_fake_test_only/);
+
+      const [lead] = await db.select().from(leads).where(and(eq(leads.workflowId, id), eq(leads.budget, budget)));
+      assert.ok(lead);
+      const messages = [{ from: 'sender@example.test', to: email, subject: 'Welcome Sales Fixture', text: 'Lead ' + lead.id }];
+      if (notify) messages.push({ from: 'sender@example.test', to: salesRecipient, subject: 'Large lead for Sales Fixture', text: 'Budget 75000' });
+      assert.deepEqual(transport.requests.slice(sentBefore).map(request => request.message), messages);
     }
   });
   assert.equal((await api('/auth/logout', { method: 'POST', headers: { Cookie: rotatedCookie } })).status, 200);

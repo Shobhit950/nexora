@@ -65,6 +65,8 @@ The event type starts with an ASCII letter, may also contain digits, dots, under
 
 ## Replay protection and retries
 
+[Send Email](WORKFLOW_EXECUTION_API.md#send-email) can run after a verified webhook under the same five-second deadline. In live mode the server must approve each possible recipient through `EMAIL_WEBHOOK_RECIPIENTS`. Test mode uses `EMAIL_TEST_RECIPIENTS`.
+
 PostgreSQL atomically claims the pair of webhook ID and delivery ID before execution. The claim expires 24 hours after first acceptance and survives backend restarts. For an authenticated retry, reuse the delivery ID and sign the exact request bytes with a fresh timestamp and a usable key.
 
 | Outcome | HTTP response and retry policy |

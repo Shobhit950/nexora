@@ -20,6 +20,8 @@ const labels: Record<NodeExecutionResult['nodeType'], string> = {
   delay: 'Delay (1000 ms)',
   httpRequest: 'HTTP Request',
   mapping: 'Mapping',
+  saveLead: 'Save Lead',
+  sendEmail: 'Send Email',
   condition: 'Condition',
 };
 

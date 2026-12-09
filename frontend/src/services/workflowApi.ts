@@ -30,6 +30,11 @@ export type MappingConfig = {
   onMissing?: 'error' | 'skip';
 };
 
+export type SendEmailConfig = { subject: string; text: string } & (
+  | { recipientMode?: 'dynamic'; recipientPath: string }
+  | { recipientMode: 'static'; recipientEmail: string }
+);
+
 export type ConditionDefinition =
   | { field: string; operator: 'exists' | 'notExists' }
   | { field: string; operator: 'equals' | 'notEquals'; value: string | number | boolean | null }
@@ -43,6 +48,8 @@ type WorkflowNodeSettings =
   | { type: 'delay'; data: { durationMs: number } }
   | { type: 'httpRequest'; data: HttpRequestConfig }
   | { type: 'mapping'; data: MappingConfig }
+  | { type: 'saveLead'; data: { namePath: string; emailPath: string; budgetPath: string } }
+  | { type: 'sendEmail'; data: SendEmailConfig }
   | { type: 'condition'; data: ConditionDefinition };
 
 export type WorkflowNode = WorkflowNodeSettings & {

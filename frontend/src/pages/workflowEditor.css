@@ -176,6 +176,8 @@
 :is(.editor-node-card, .editor-node-icon)[data-kind="delay"] { --editor-node-tone: #f0bc84; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="httpRequest"] { --editor-node-tone: #a4b6ff; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="mapping"] { --editor-node-tone: #9fe3bb; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="saveLead"] { --editor-node-tone: #8bd7cc; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="sendEmail"] { --editor-node-tone: #f2aa9b; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="condition"] { --editor-node-tone: #efadcf; }
 .editor-node-card {
   position: relative;
@@ -228,7 +230,7 @@
 .editor-settings-node > div { display: grid; min-width: 0; gap: 2px; }
 .editor-field, .editor-node-connect { display: grid; gap: 5px; margin-top: 14px; min-width: 0; }
 .editor-field > :is(label, span), .editor-node-connect h3 { color: #e8dcf6; font-size: .8rem; font-weight: 720; }
-.editor-field :is(input, textarea) {
+.editor-field :is(input, select, textarea) {
   width: 100%;
   min-height: 42px;
   padding: 7px 9px;

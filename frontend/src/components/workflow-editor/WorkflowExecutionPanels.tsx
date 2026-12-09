@@ -170,6 +170,8 @@ function NodeResult({ node, id }: { node: RunNodeResult; id: string }) {
         {expanded && <div className="editor-run-step-body">
           <p className="editor-run-node-id">Node ID <code>{node.nodeId}</code></p>
           {node.nodeType === 'httpRequest' && <HttpResult node={node} />}
+          {node.nodeType === 'sendEmail' && <p>{node.status === 'success' ? 'Accepted by the email provider. Delivery is unconfirmed.'
+            : node.status === 'failed' ? 'Email acceptance could not be confirmed.' : 'Email acceptance is unknown after cancellation.'}</p>}
           {decision && <p>{decision.result ? 'True' : 'False'} branch{decision.selectedEdge ? ' selected.' : ' ended the run.'}</p>}
           <details className="editor-run-data"><summary>Input JSON</summary><Output label="Node input" value={node.input} /></details>
           {node.status === 'success'

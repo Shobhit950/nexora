@@ -11,8 +11,9 @@ import { eq, inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
 import * as mapper from '../db/execution-history.mapper';
-import { users, webhookDeliveries, webhookSigningKeys } from '../db/schema';
+import { leads, users, webhookDeliveries, webhookSigningKeys } from '../db/schema';
 import { decryptWebhookSecret } from '../webhooks/webhook-encryption';
+import { mockResend, salesNotificationGraph, salesRecipient } from './email.fixtures';
 import { json, startTestServer } from './workflow-run.fixtures';
 
 const position = { x: 0, y: 0 };
@@ -228,6 +229,129 @@ test('PostgreSQL webhook registration, signature verification, deduplication and
     ['hook', null], ['map', null], ['check', false], ['wait', null],
   ]);
   assert.doesNotMatch(JSON.stringify(branchedHistory), /redacted fixture|data\.message|another value/);
+  await t.test('stores one lead only for a verified delivery on the selected mapped branch', async () => {
+    const leadGraph = {
+      nodes: [
+        branched.nodes[0],
+        { id: 'map', type: 'mapping', position, data: {
+          mappings: [{ source: 'data.fullName', target: 'name' }, { source: 'data.address', target: 'email' },
+            { source: 'data.amount', target: 'budget' }], output: 'replace',
+        } },
+        { id: 'check', type: 'condition', position, data: { field: 'budget', operator: 'greaterThan', value: 0 } },
+        { id: 'lead', type: 'saveLead', position, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } },
+      ],
+      edges: [...branched.edges.slice(0, 2), { id: 'write', source: 'check', target: 'lead', sourceHandle: 'true' }],
+    };
+    assert.equal((await api(workflowPath, 'PATCH', leadGraph, owner)).status, 200);
+    const updated = await api(path, 'PATCH', { fields: { fullName: 'string', address: 'string', amount: 'number' } }, owner);
+    assert.equal(updated.status, 200);
+    const payload = (amount: number) => JSON.stringify({
+      type: policy.eventType, data: { fullName: 'Signed Lead Fixture', address: 'signed-lead@example.test', amount },
+    });
+    const raw = payload(9345.67);
+    assert.equal((await send({ 'Content-Type': 'application/json' }, raw)).status, 401);
+    assert.equal((await send(signed(replacement, payload(0)), payload(0))).status, 200);
+    const getLeads = () => db.select().from(leads).where(eq(leads.workflowId, workflowId));
+    assert.deepEqual(await getLeads(), []);
+    const headers = signed(replacement, raw);
+    const delivered = await Promise.all([send(headers, raw), send(headers, raw)]);
+    assert.deepEqual(delivered.map(response => response.status).sort(), [200, 202]);
+    const { executionId } = await delivered.find(response => response.status === 200)!.json() as { executionId: string };
+    const [lead, ...duplicates] = await getLeads();
+    assert.ok(lead);
+    assert.deepEqual(duplicates, []);
+    assert.equal(lead.userId, ids[0]);
+    assert.equal(lead.name, 'Signed Lead Fixture');
+    assert.equal(lead.email, 'signed-lead@example.test');
+    assert.equal(lead.budget, 9345.67);
+    const response = await api('/executions/' + executionId, 'GET', undefined, owner);
+    assert.equal(response.status, 200);
+    const detail = await response.json() as { steps: { nodeType: string; output: unknown }[] };
+    assert.deepEqual(detail.steps.map(step => step.nodeType), ['webhookTrigger', 'mapping', 'condition', 'saveLead']);
+    assert.deepEqual(detail.steps.at(-1)?.output, { type: 'object', redacted: true });
+    assert.doesNotMatch(JSON.stringify(detail), /Signed Lead Fixture|signed-lead@example|9345\.67/);
+  });
+  await t.test('Send Email uses verified mapped input, live recipient approval, and webhook deduplication', async sub => {
+    const transport = mockResend(sub, 'live');
+    const emailGraph = {
+      nodes: [
+        branched.nodes[0],
+        { id: 'map', type: 'mapping', position, data: {
+          mappings: [{ source: 'data.address', target: 'recipient' }, { source: 'data.fullName', target: 'customer' }],
+          output: 'replace',
+        } },
+        { id: 'send', type: 'sendEmail', position, data: {
+          recipientPath: 'recipient', subject: 'Webhook mail for {{customer}}', text: 'Private webhook body',
+        } },
+      ],
+      edges: [{ id: 'project', source: 'hook', target: 'map' }, { id: 'deliver', source: 'map', target: 'send' }],
+    };
+    assert.equal((await api(workflowPath, 'PATCH', emailGraph, other)).status, 404);
+    assert.equal((await api(workflowPath, 'PATCH', emailGraph, owner)).status, 200);
+    const fields = { fullName: 'string', address: 'string' };
+    assert.equal((await api(path, 'PATCH', { fields }, owner)).status, 200);
+    const bodyFor = (address: string) => JSON.stringify({
+      type: policy.eventType, data: { fullName: 'Signed Mail Fixture', address },
+    });
+    const raw = bodyFor('delivered@resend.dev');
+    assert.equal((await send(signed(replacement, raw), raw + ' ')).status, 401);
+    const forbidden = bodyFor('unapproved@example.test');
+    assert.equal((await send(signed(replacement, forbidden), forbidden)).status, 422);
+    assert.equal(transport.requests.length, 0);
+
+    const headers = signed(replacement, raw);
+    const responses = await Promise.all([send(headers, raw), send(headers, raw)]);
+    assert.deepEqual(responses.map(response => response.status).sort(), [200, 202]);
+    assert.equal((await send(headers, raw)).status, 202);
+    const { executionId } = await responses.find(response => response.status === 200)!.json() as { executionId: string };
+    assert.equal(transport.requests.length, 1);
+    assert.deepEqual(transport.requests[0]?.message, {
+      from: 'sender@example.test', to: 'delivered@resend.dev', subject: 'Webhook mail for Signed Mail Fixture',
+      text: 'Private webhook body',
+    });
+    const historyPath = '/executions/' + executionId;
+    assert.equal((await api(historyPath, 'GET', undefined, other)).status, 404);
+    const response = await api(historyPath, 'GET', undefined, owner);
+    assert.equal(response.status, 200);
+    const history = await response.json() as { steps: { nodeType: string; input: unknown; output: unknown }[] };
+    assert.deepEqual(history.steps.map(step => step.nodeType), ['webhookTrigger', 'mapping', 'sendEmail']);
+    assert.deepEqual(history.steps.at(-1)?.input, { type: 'object', redacted: true });
+    assert.deepEqual(history.steps.at(-1)?.output, { type: 'object', redacted: true });
+    assert.doesNotMatch(JSON.stringify(history), /Signed Mail Fixture|Private webhook body|delivered@resend|mock-provider-id|re_fake_test_only/);
+  });
+  await t.test('verified webhooks branch on the numeric lead budget and enforce approval for the sales mailbox', async sub => {
+    const transport = mockResend(sub, 'live');
+    const email = 'delivered@resend.dev';
+    const graph = salesNotificationGraph('webhookTrigger');
+    assert.equal((await api(workflowPath, 'PATCH', graph, owner)).status, 200);
+    assert.equal((await api(path, 'PATCH', { fields: { name: 'string', email: 'string', budget: 'number' } }, owner)).status, 200);
+    const deliver = (budget: number) => {
+      const raw = JSON.stringify({ type: policy.eventType, data: { name: 'Webhook Sales Fixture', email, budget } });
+      return send(signed(replacement, raw), raw);
+    };
+
+    const blocked = await deliver(75_000);
+    assert.equal(blocked.status, 422);
+    assert.equal(transport.requests.length, 1);
+    assert.equal((transport.requests[0]?.message as { to: string }).to, email);
+
+    process.env.EMAIL_WEBHOOK_RECIPIENTS = `${email},${salesRecipient}`;
+    for (const [budget, notify] of [[75_000, true], [30_000, false]] as const) {
+      const sentBefore: number = transport.requests.length;
+      const response = await deliver(budget);
+      assert.equal(response.status, 200);
+      const body = await response.json() as { executionId: string };
+      assert.doesNotMatch(JSON.stringify(body), /sales@example\.test|mock-provider-id|re_fake_test_only/);
+      const historical = await api('/executions/' + body.executionId, 'GET', undefined, owner);
+      assert.equal(historical.status, 200);
+      const detail = await historical.json() as { steps: { nodeId: string; conditionResult: boolean | null }[] };
+      assert.deepEqual(detail.steps.map(step => step.nodeId), ['start', 'lead', 'welcome', 'budget', ...(notify ? ['sales'] : [])]);
+      assert.equal(detail.steps.find(step => step.nodeId === 'budget')?.conditionResult, notify);
+      assert.doesNotMatch(JSON.stringify(detail), /sales@example\.test|delivered@resend|Webhook Sales Fixture|mock-provider-id|re_fake_test_only/);
+      const recipients = transport.requests.slice(sentBefore).map(request => (request.message as { to: string }).to);
+      assert.deepEqual(recipients, [email, ...(notify ? [salesRecipient] : [])]);
+    }
+  });
   assert.equal((await api(path, 'DELETE', undefined, owner)).status, 204);
   assert.equal((await send(signed(replacement))).status, 401);
   assert.equal((await api('/executions/' + completed.executionId, 'GET', undefined, owner)).status, 200);

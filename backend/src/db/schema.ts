@@ -53,6 +53,21 @@ export const workflows = pgTable('workflows', {
   check('workflows_edges_is_array', sql`jsonb_typeof(${table.edges}) = 'array'`),
 ]);
 
+export const leads = pgTable('leads', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  workflowId: uuid('workflow_id').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  email: varchar('email', { length: 254 }).notNull(),
+  budget: doublePrecision('budget').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, t => [
+  foreignKey({ name: 'leads_workflow_owner_fk', columns: [t.workflowId, t.userId], foreignColumns: [workflows.id, workflows.userId] }).onDelete('cascade'),
+  index('leads_owner_created_idx').on(t.userId, t.createdAt.desc()),
+  index('leads_workflow_owner_idx').on(t.workflowId, t.userId),
+  check('leads_budget_valid', sql`${t.budget} >= 0 and ${t.budget} < 'Infinity'::double precision`),
+]);
+
 export type WebhookFields = Record<string, 'string' | 'number' | 'boolean' | 'null'>;
 const webhookTime = (name: string) => timestamp(name, { withTimezone: true });
 

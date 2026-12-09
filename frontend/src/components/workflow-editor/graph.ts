@@ -3,6 +3,8 @@ import type { ConditionDefinition, MappingConfig, Workflow, WorkflowEdge, Workfl
 import type { WorkflowJson } from '../../services/workflowExecution';
 import { workflowJsonProblem } from './executionPresentation';
 import { hydrateHttpRequest, prepareHttpRequest, type HttpRequestDraft } from './httpRequestDraft';
+import { parseEditorFieldPath } from './fieldPath';
+import { emailSettingsErrors } from './sendEmailDraft';
 
 export const MAX_NODES = 100;
 export const MAX_EDGES = 200;
@@ -21,6 +23,8 @@ export const nodeCatalog = {
   delay: { label: 'Delay', description: 'Wait for a set duration', color: '#f0bc84' },
   httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
   mapping: { label: 'Mapping', description: 'Copy JSON fields', color: '#9fe3bb' },
+  saveLead: { label: 'Save Lead', description: 'Store customer lead details', color: '#8bd7cc' },
+  sendEmail: { label: 'Send Email', description: 'Send a plain-text email', color: '#f2aa9b' },
   condition: { label: 'Condition', description: 'Choose a branch', color: '#efadcf' },
 } satisfies Record<NodeKind, { label: string; description: string; color: string }>;
 
@@ -61,6 +65,8 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
     case 'transform': return { ...base, type, data: { operation: 'trim' } };
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
     case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
+    case 'saveLead': return { ...base, type, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } };
+    case 'sendEmail': return { ...base, type, data: { recipientPath: 'email', subject: '', text: '' } };
     case 'mapping': return { ...base, type, data: { json: JSON.stringify({
       mappings: [{ source: 'text', target: 'text' }], ...defaultMapping,
     } satisfies MappingConfig, null, 2) } };
@@ -134,6 +140,8 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
         case 'transform': return { ...base, type, data: { operation: data.operation } };
         case 'delay': return { ...base, type, data: { durationMs: data.durationMs } };
         case 'httpRequest': return { ...base, type, data };
+        case 'saveLead': return { ...base, type, data };
+        case 'sendEmail': return { ...base, type, data };
         case 'mapping': return { ...base, type, data };
         case 'condition': return { ...base, type, data };
       }
@@ -159,6 +167,10 @@ export function parseNodeSettings(kind: JsonNodeKind, text: string): { config: R
   return { config };
 }
 
+export function validLeadPath(path: string) {
+  return parseEditorFieldPath(path) !== undefined;
+}
+
 export function parseDuration(value: string) {
   const duration = Number(value);
   return /^\d+$/.test(value) && Number.isInteger(duration) && duration >= 1 && duration <= 60_000
@@ -177,6 +189,7 @@ export function graphSignature(draft: ReturnType<typeof graphDraft>) {
   return JSON.stringify({
     nodes: [...draft.nodes].sort(byId).map(node => {
       if (node.type === 'delay') return { ...node, data: { durationMs: parseDuration(node.data.durationMs) ?? node.data.durationMs } };
+      if (node.type === 'saveLead' || node.type === 'sendEmail') return { ...node, data: sortJsonKeys(node.data) };
       if (node.type === 'httpRequest') {
         const config = prepareHttpRequest(node.data).config;
         if (!config) return node;
@@ -229,6 +242,13 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
       nodes.push(node.type === 'mapping' ? { ...node, type: 'mapping', data: parsed.config as MappingConfig }
         : { ...node, type: 'condition', data: parsed.config as ConditionDefinition });
     } else {
+      if (node.type === 'saveLead' && !Object.values(node.data).every(validLeadPath)) {
+        return { error: 'Save Lead needs valid source field paths for name, email, and budget.' };
+      }
+      if (node.type === 'sendEmail') {
+        const [error] = Object.values(emailSettingsErrors(node.data));
+        if (error) return { error: 'Send Email. ' + error };
+      }
       if (node.type === 'transform' && !operations.includes(node.data.operation)) {
         return { error: 'Choose a valid operation for every Transform node.' };
       }
