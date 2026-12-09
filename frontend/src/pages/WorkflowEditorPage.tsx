@@ -3,11 +3,12 @@ import {
   type OnEdgesChange, type OnNodesChange, type XYPosition,
 } from '@xyflow/react';
 import { isAxiosError } from 'axios';
-import { ArrowLeft, Check, CircleAlert, Grid2X2, LoaderCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, Save, Undo2 } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, Grid2X2, LoaderCircle, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Play, Redo2, Save, Sparkles, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { Link, useBlocker, useOutletContext, useParams } from 'react-router-dom';
 import { authError, readSession } from '../auth/api';
 import { WorkflowStatusBadge } from '../components/dashboard/WorkflowStatusBadge';
+import { AiWorkflowDialog } from '../components/workflow-editor/AiWorkflowDialog';
 import {
   createEdge, createNode, executionGraphHint, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
   type ConnectionEndpoints, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
@@ -86,6 +87,9 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const [tab, setTab] = useState<'settings' | 'results'>('settings');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [aiDialog, setAiDialog] = useState(false);
+  const [aiDraftNeedsSave, setAiDraftNeedsSave] = useState(false);
+  const [fitRequest, setFitRequest] = useState(0);
   const runRequest = useRef<AbortController | null>(null);
   const [runBusy, setRunBusy] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
@@ -98,7 +102,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
   const paletteOpen = paletteOverlay ? drawer === 'palette' : paletteDocked;
   const inspectorOpen = compact ? drawer === 'inspector' : inspectorDocked;
 
-  const dirty = signature !== savedBaseline.signature;
+  const dirty = signature !== savedBaseline.signature || aiDraftNeedsSave;
   const webhookGraph = graph.nodes.some(node => node.type === 'webhookTrigger');
   const graphHint = useMemo(() => executionGraphHint(graphDraft(graph), savedBaseline.edges), [graph, savedBaseline.edges]);
   const report = execution?.phase === 'report' ? execution.report : null;
@@ -232,6 +236,25 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
     return () => document.removeEventListener('keydown', listener);
   }, []);
 
+  function applyAiDraft(nextGraph: EditorGraph) {
+    changeGraph(() => nextGraph);
+    // An identical generated graph still needs an explicit save to finish applying the draft.
+    setAiDraftNeedsSave(graphSignature(graphDraft(nextGraph)) === savedBaseline.signature);
+    setFitRequest(value => value + 1);
+    setInspectTarget(null);
+    setTab('settings');
+    setError('');
+    setShowRecoveryNotice(false);
+    setAiDialog(false);
+  }
+
+  function recoverExpiredSession(error: unknown) {
+    if (dirty && !discarded.current && isAxiosError(error) && error.response?.status === 401 && !readSession().user) {
+      // AuthGate can leave the editor when refresh expires. Keep the draft in this tab for the same owner.
+      interruptedDrafts.set(workflow.id, { ownerId: workflow.userId, graph: latestGraph.current });
+    }
+  }
+
   async function save() {
     if (!dirty || saving.current) return null;
     const prepared = prepareGraph(graphDraft(graph), savedBaseline.edges);
@@ -250,13 +273,11 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
         edges: saved.edges,
       };
       setSavedBaseline(baseline);
+      setAiDraftNeedsSave(false);
       setShowRecoveryNotice(false);
       return baseline.signature;
     } catch (error) {
-      if (!discarded.current && isAxiosError(error) && error.response?.status === 401 && !readSession().user) {
-        // AuthGate can leave the editor when refresh expires. Keep the draft in this tab for the same owner.
-        interruptedDrafts.set(workflow.id, { ownerId: workflow.userId, graph: latestGraph.current });
-      }
+      recoverExpiredSession(error);
       setError(authError(error, 'Unable to save the workflow. Your changes are still here. Try again.').message);
       return null;
     } finally {
@@ -338,6 +359,8 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
             <span className="editor-save-state" data-dirty={dirty} role="status">
               {busy ? 'Saving changes...' : dirty ? 'Unsaved changes' : <><Check size={15} aria-hidden="true" /> Saved</>}
             </span>
+            <button type="button" className="editor-button" aria-haspopup="dialog" disabled={busy || runBusy}
+              onClick={() => setAiDialog(true)}><Sparkles size={16} aria-hidden="true" /> Generate with AI</button>
             <button type="button" className="editor-button editor-button-primary" disabled={!dirty || busy || runBusy} onClick={() => void save()}>
               {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}
               {busy ? 'Saving...' : 'Save workflow'}
@@ -358,7 +381,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
           <NodePalette count={graph.nodes.length} onAdd={kind => { addFromPalette(kind); if (paletteOverlay) setDrawer(null); }} />
         </EditorDock>
         <CanvasExecutionContext.Provider value={canvasExecution}>
-          <WorkflowCanvas canvasRef={canvasRef} graph={graph} snap={snap} onAdd={addNode}
+          <WorkflowCanvas canvasRef={canvasRef} graph={graph} snap={snap} fitRequest={fitRequest} onAdd={addNode}
             onAddTrigger={() => addFromPalette('manualTrigger')}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
             onConnect={connect} isValidConnection={connection => isValidConnection(connection, graph)} />
@@ -375,6 +398,7 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
               inspectTarget={inspectTarget} active={inspectorOpen && tab === 'results'} />} />
         </EditorDock>
       </div>
+      {aiDialog && <AiWorkflowDialog dirty={dirty} onApply={applyAiDraft} onClose={() => setAiDialog(false)} onRequestError={recoverExpiredSession} />}
       {runDialog && <WorkflowRunDialog text={runInput} dirty={dirty} saving={runBusy} saveError={dirty ? error : ''}
         onTextChange={setRunInput} onCancel={() => setRunDialog(false)} onRun={input => void startRun(input)} />}
       {blocker.state === 'blocked' && <LeaveEditorDialog onStay={blocker.reset} onLeave={() => {

@@ -104,7 +104,7 @@ export function isValidConnection(connection: ConnectionEndpoints, graph: Editor
   return connectionError(connection, graph) === undefined;
 }
 
-export function hydrateGraph(workflow: Workflow): EditorGraph {
+export function hydrateGraph(workflow: Pick<Workflow, 'nodes' | 'edges'>): EditorGraph {
   const conditions = new Set(workflow.nodes.filter(node => node.type === 'condition').map(node => node.id));
   return {
     nodes: workflow.nodes.map(node => {

@@ -5,7 +5,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { Focus, Map, Plus, Workflow as WorkflowIcon } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
-import { useContext, useEffect, useId, useState, type DragEvent, type RefObject } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type DragEvent, type RefObject } from 'react';
 import { CanvasExecutionContext } from './executionPresentation';
 import {
   connectionError, GRID_SPACING, isNodeKind, MAX_COORDINATE, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
@@ -26,6 +26,7 @@ type CanvasProps = {
   canvasRef: RefObject<HTMLDivElement | null>;
   graph: EditorGraph;
   snap: boolean;
+  fitRequest: number;
   onAddTrigger: () => void;
   onAdd: (kind: NodeKind, position: XYPosition) => void;
   onNodesChange: OnNodesChange<EditorNode>;
@@ -34,7 +35,7 @@ type CanvasProps = {
   isValidConnection: IsValidConnection<EditorEdge>;
 };
 
-export function WorkflowCanvas({ canvasRef, graph, snap, onAddTrigger, onAdd, onNodesChange, onEdgesChange, onConnect, isValidConnection }: CanvasProps) {
+export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigger, onAdd, onNodesChange, onEdgesChange, onConnect, isValidConnection }: CanvasProps) {
   const instructions = useId();
   const [connectionFeedback, setConnectionFeedback] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
@@ -42,6 +43,13 @@ export function WorkflowCanvas({ canvasRef, graph, snap, onAddTrigger, onAdd, on
   const { getNodes, getNodesBounds, getViewport, setViewport, fitView, viewportInitialized } = flow;
   const reduce = useReducedMotion();
   const execution = useContext(CanvasExecutionContext);
+  const lastFit = useRef(0);
+
+  useEffect(() => {
+    if (!viewportInitialized || fitRequest === lastFit.current) return;
+    lastFit.current = fitRequest;
+    void fitView(fitOptions);
+  }, [fitRequest, fitView, viewportInitialized]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

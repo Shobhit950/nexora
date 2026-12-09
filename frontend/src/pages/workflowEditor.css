@@ -69,6 +69,25 @@
 .editor-alert svg { flex-shrink: 0; }
 .editor-recovered { color: #efd1a7; border-color: #c5976e63; background: #312637; }
 
+.editor-run-dialog.editor-ai-dialog { width: min(640px, calc(100% - 28px)); }
+.editor-run-field.editor-ai-prompt textarea { height: 108px; min-height: 90px; font: inherit; font-size: .9rem; }
+.editor-ai-length { text-align: right; }
+.editor-ai-preview { display: grid; gap: 9px; overflow-wrap: anywhere; }
+.editor-ai-preview h3 { color: #f5ecff; font: 700 1.12rem/1.25 var(--display); }
+.editor-ai-preview p, .editor-ai-graph li { color: #d2bedf; font-size: .82rem; }
+.editor-ai-preview h4 { color: #f0e2fc; font-size: .83rem; font-weight: 750; }
+.editor-ai-graph { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
+.editor-ai-graph section { min-width: 0; padding: 9px 11px; border: 1px solid #4b3c5e; border-radius: 8px; background: #100c1a; }
+.editor-ai-graph ul { display: grid; gap: 6px; margin-top: 6px; }
+.editor-ai-graph li { display: flex; align-items: center; gap: 6px; }
+.editor-ai-graph li > svg { flex: none; }
+.editor-ai-graph small { color: #e7bce7; font-size: inherit; }
+.editor-ai-preview .editor-run-warning ul { list-style: disc; padding-inline-start: 16px; margin-top: 4px; }
+.editor-ai-preview .editor-run-warning li + li { margin-top: 3px; }
+@media (max-width: 480px) {
+  .editor-ai-graph { grid-template-columns: 1fr; }
+}
+
 .editor-workspace { --editor-workspace-height: max(470px, calc(100svh - var(--editor-height-reserve, 240px))); display: flex; align-items: stretch; min-width: 0; gap: 10px; }
 .editor-panel[hidden] { display: none; }
 .editor-panel {
