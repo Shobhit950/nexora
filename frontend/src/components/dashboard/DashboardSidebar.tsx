@@ -4,7 +4,6 @@ import type { User } from '../../auth/api';
 import { DashboardAvatar } from './DashboardAvatar';
 
 const upcomingNavigation = [
-  { label: 'Integrations', icon: Cable },
   { label: 'Settings', icon: Settings },
 ];
 
@@ -66,6 +65,11 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
           <History size={19} aria-hidden="true" />
           <span className="dashboard-nav-label" aria-hidden="true">Executions</span>
           {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Executions</span>}
+        </NavLink>
+        <NavLink to="/dashboard/integrations" onClick={onClose} className="dashboard-nav-item" aria-label="Integrations">
+          <Cable size={19} aria-hidden="true" />
+          <span className="dashboard-nav-label" aria-hidden="true">Integrations</span>
+          {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Integrations</span>}
         </NavLink>
         {upcomingNavigation.map(({ label, icon: Icon }) => (
           <div key={label} className="dashboard-nav-item dashboard-nav-upcoming"
