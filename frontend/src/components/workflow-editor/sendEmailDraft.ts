@@ -20,15 +20,18 @@ function validEmailPath(path: string) {
   return segments !== undefined && !segments.some(isCredentialField);
 }
 
-function templateError(value: string, field: 'subject' | 'text') {
-  const label = field === 'subject' ? 'Subject' : 'Plain-text body';
-  if (!value.trim() || value.length > emailSettingsLimits[field]) {
-    return label + ' must contain 1–' + emailSettingsLimits[field] + ' characters.';
+export const maxSlackText = 3_000;
+export const slackTextError = (value: string) => templateError(value, 'text', 'Slack message', maxSlackText);
+
+function templateError(value: string, field: 'subject' | 'text',
+  label = field === 'subject' ? 'Subject' : 'Plain-text body', limit = emailSettingsLimits[field]) {
+  if (!value.trim() || value.length > limit) {
+    return label + ' must contain 1–' + limit + ' characters.';
   }
   const checked = field === 'text' ? value.replace(/[\n\t]/g, '') : value;
   if (/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(checked)) return label + ' contains an unsupported control character.';
   if (containsEmailCredential(value)) {
-    return 'Keep credentials out of the email templates.';
+    return 'Keep credentials out of message templates.';
   }
   const tokens = [...value.matchAll(/\{\{([^{}]*)\}\}/g)];
   if (tokens.length > 16 || tokens.some(token => !validEmailPath(token[1].trim()))

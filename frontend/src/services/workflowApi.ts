@@ -50,6 +50,7 @@ type WorkflowNodeSettings =
   | { type: 'mapping'; data: MappingConfig }
   | { type: 'saveLead'; data: { namePath: string; emailPath: string; budgetPath: string } }
   | { type: 'sendEmail'; data: SendEmailConfig }
+  | { type: 'sendSlack'; data: { text: string } }
   | { type: 'condition'; data: ConditionDefinition };
 
 export type WorkflowNode = WorkflowNodeSettings & {

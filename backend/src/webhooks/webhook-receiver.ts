@@ -5,6 +5,7 @@ import { executeWebhookWorkflow } from '../engine/execution-engine';
 import { saveExecution } from '../services/execution-history.service';
 import { workflowEmailSender } from '../services/email.service';
 import { workflowLeadWriter } from '../services/lead.service';
+import { workflowSlackSender } from '../services/slack.service';
 import { getWorkflow } from '../services/workflow.service';
 import { decryptWebhookSecret, webhookEncryptionKey } from './webhook-encryption';
 import { WebhookError } from './webhook-error';
@@ -116,6 +117,7 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
     workflowEmailSender({
       ownerId: workflow.userId, workflowId: workflow.id, executionId: claim, trigger: 'webhook',
     }),
+    workflowSlackSender(workflow.userId),
   );
   if (!workflow || !result || (result.status === 'failed' && result.error.code === 'INVALID_GRAPH')) {
     await db.update(deliveries).set({ state: 'rejected' }).where(eq(deliveries.id, claim));

@@ -3,9 +3,10 @@ import { workflowStatus } from '../db/schema';
 import type { WorkflowEdge, WorkflowNode } from '../db/workflow.types';
 import { getPublicHttpHost } from '../engine/http/http-destination';
 import { savedWorkflowNodesSchema, workflowEdgesSchema } from './workflow-graph.schema';
+import { looksLikeSlackWebhook } from './workflow-json';
 
-const name = z.string().trim().min(1).max(120).refine(value => !value.includes('\0'));
-const description = z.string().trim().max(2_000).refine(value => !value.includes('\0'));
+const name = z.string().trim().min(1).max(120).refine(value => !value.includes('\0') && !looksLikeSlackWebhook(value));
+const description = z.string().trim().max(2_000).refine(value => !value.includes('\0') && !looksLikeSlackWebhook(value));
 export const workflowParamsSchema = z.strictObject({ id: z.uuid() });
 
 export const createWorkflowSchema = z.strictObject({
@@ -33,6 +34,7 @@ export type ListWorkflowsInput = z.infer<typeof listWorkflowsSchema>;
 export type UpdateWorkflowInput = z.infer<typeof updateWorkflowSchema>;
 
 export function workflowGraphError(nodes: WorkflowNode[], edges: WorkflowEdge[]) {
+  if (looksLikeSlackWebhook(JSON.stringify(nodes))) return 'Save Slack webhook URLs in Integrations.';
   const nodeIds = new Set(nodes.map(node => node.id));
   if (nodeIds.size !== nodes.length) return 'Node IDs must be unique.';
 

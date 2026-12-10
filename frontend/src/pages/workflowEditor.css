@@ -206,6 +206,7 @@
 :is(.editor-node-card, .editor-node-icon)[data-kind="mapping"] { --editor-node-tone: #9fe3bb; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="saveLead"] { --editor-node-tone: #8bd7cc; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="sendEmail"] { --editor-node-tone: #f2aa9b; }
+:is(.editor-node-card, .editor-node-icon)[data-kind="sendSlack"] { --editor-node-tone: #81d6d5; }
 :is(.editor-node-card, .editor-node-icon)[data-kind="condition"] { --editor-node-tone: #efadcf; }
 .editor-node-card {
   position: relative;

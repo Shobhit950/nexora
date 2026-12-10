@@ -6,6 +6,7 @@ import { mappingConfigSchema, maxMappingConfigurationBytes, type MappingConfig }
 import { httpRequestConfigSchema } from './http-request.schema';
 import { saveLeadConfigSchema } from './save-lead.schema';
 import { sendEmailConfigSchema } from './send-email.schema';
+import { sendSlackConfigSchema } from './slack.schema';
 
 const graphId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
@@ -39,6 +40,7 @@ const nodeSchema = z.discriminatedUnion('type', [
   conditionNodeSchema,
   z.strictObject({ ...nodeFields, type: z.literal('saveLead'), data: saveLeadConfigSchema }),
   z.strictObject({ ...nodeFields, type: z.literal('sendEmail'), data: sendEmailConfigSchema }),
+  z.strictObject({ ...nodeFields, type: z.literal('sendSlack'), data: sendSlackConfigSchema }),
 ]);
 
 const edgeSchema = z.strictObject({

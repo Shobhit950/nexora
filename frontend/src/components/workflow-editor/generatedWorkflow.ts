@@ -47,6 +47,7 @@ function hasNodeSettings(type: NodeKind, data: Record<string, unknown>) {
       (data.onMissing === undefined || data.onMissing === 'error' || data.onMissing === 'skip');
     case 'condition': return hasConditionSettings(data);
     case 'saveLead': return [data.namePath, data.emailPath, data.budgetPath].every(isPath);
+    case 'sendSlack': return typeof data.text === 'string';
     case 'sendEmail': return typeof data.subject === 'string' && typeof data.text === 'string' &&
       (data.recipientMode === 'static' ? typeof data.recipientEmail === 'string'
         : (data.recipientMode === undefined || data.recipientMode === 'dynamic') && typeof data.recipientPath === 'string');

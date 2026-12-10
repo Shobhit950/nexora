@@ -22,6 +22,7 @@ const labels: Record<NodeExecutionResult['nodeType'], string> = {
   mapping: 'Mapping',
   saveLead: 'Save Lead',
   sendEmail: 'Send Email',
+  sendSlack: 'Send Slack Message',
   condition: 'Condition',
 };
 

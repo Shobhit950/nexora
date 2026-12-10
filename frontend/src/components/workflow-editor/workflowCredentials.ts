@@ -11,7 +11,7 @@ export function isCredentialField(key: string) {
 }
 
 export function looksLikeCredential(value: string) {
-  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
+  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bhooks\.slack\.com\/services\/[\w-]+\/[\w-]+\/[\w-]+/i.test(value);
 }
 
 export function containsCredential(value: WorkflowJson): boolean {

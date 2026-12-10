@@ -6,6 +6,7 @@ import type { ExecutionResult } from '../engine/execution.types';
 import { saveExecution } from './execution-history.service';
 import { workflowEmailSender } from './email.service';
 import { workflowLeadWriter } from './lead.service';
+import { workflowSlackSender } from './slack.service';
 import { getWorkflow } from './workflow.service';
 
 const executionTimeoutMs = 5_000;
@@ -32,6 +33,7 @@ export async function runWorkflow(
     signal,
     enableHttpRequest,
     writeLead: workflowLeadWriter(workflow),
+    sendSlack: workflowSlackSender(workflow.userId),
     sendEmail: workflowEmailSender({
       ownerId: workflow.userId, workflowId: workflow.id, executionId: randomUUID(), trigger: 'manual',
     }),

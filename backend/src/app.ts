@@ -6,6 +6,7 @@ import { frontendOrigin } from './config/env';
 import { aiRouter } from './routes/ai.routes';
 import { authRouter } from './routes/auth.routes';
 import { executionHistoryRouter } from './routes/execution-history.routes';
+import { slackRouter } from './routes/slack.routes';
 import { workflowRouter } from './routes/workflow.routes';
 import { webhookReceiverRouter, webhookRegistrationsRouter } from './routes/webhook.routes';
 
@@ -13,6 +14,7 @@ const app = express();
 
 app.use(cors({ origin: frontendOrigin || false, credentials: true }));
 app.use('/api/ai', aiRouter);
+app.use('/api/integrations/slack', slackRouter);
 app.use('/api/workflows', workflowRouter);
 app.use('/api/executions', executionHistoryRouter);
 app.use('/api/webhooks', webhookReceiverRouter);

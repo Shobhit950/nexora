@@ -1,10 +1,10 @@
-﻿import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
+import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import type { ConditionDefinition, MappingConfig, Workflow, WorkflowEdge, WorkflowNode } from '../../services/workflowApi';
 import type { WorkflowJson } from '../../services/workflowExecution';
 import { workflowJsonProblem } from './executionPresentation';
 import { hydrateHttpRequest, prepareHttpRequest, type HttpRequestDraft } from './httpRequestDraft';
 import { parseEditorFieldPath } from './fieldPath';
-import { emailSettingsErrors } from './sendEmailDraft';
+import { emailSettingsErrors, slackTextError } from './sendEmailDraft';
 
 export const MAX_NODES = 100;
 export const MAX_EDGES = 200;
@@ -24,6 +24,7 @@ export const nodeCatalog = {
   httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
   mapping: { label: 'Mapping', description: 'Copy JSON fields', color: '#9fe3bb' },
   saveLead: { label: 'Save Lead', description: 'Store customer lead details', color: '#8bd7cc' },
+  sendSlack: { label: 'Send Slack Message', description: 'Post to your Slack channel', color: '#81d6d5' },
   sendEmail: { label: 'Send Email', description: 'Send a plain-text email', color: '#f2aa9b' },
   condition: { label: 'Condition', description: 'Choose a branch', color: '#efadcf' },
 } satisfies Record<NodeKind, { label: string; description: string; color: string }>;
@@ -66,6 +67,7 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
     case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
     case 'saveLead': return { ...base, type, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } };
+    case 'sendSlack': return { ...base, type, data: { text: '' } };
     case 'sendEmail': return { ...base, type, data: { recipientPath: 'email', subject: '', text: '' } };
     case 'mapping': return { ...base, type, data: { json: JSON.stringify({
       mappings: [{ source: 'text', target: 'text' }], ...defaultMapping,
@@ -142,6 +144,7 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
         case 'httpRequest': return { ...base, type, data };
         case 'saveLead': return { ...base, type, data };
         case 'sendEmail': return { ...base, type, data };
+        case 'sendSlack': return { ...base, type, data };
         case 'mapping': return { ...base, type, data };
         case 'condition': return { ...base, type, data };
       }
@@ -150,6 +153,46 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
       id, source, target, ...data?.storedHandles, ...(type !== undefined && { type }),
     })),
   };
+}
+
+function conditionSettingsError(definition: Record<string, WorkflowJson>): string | undefined {
+  let comparisons = 0;
+  function check(value: WorkflowJson, groupDepth: number): string | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Enter a condition object.';
+    const { field, operator, value: threshold, conditions } = value;
+    const hasExtraFields = (keys: string[]) => Object.keys(value).some(key => !keys.includes(key));
+    if (operator === 'AND' || operator === 'OR') {
+      if (groupDepth >= 5) return 'Use at most five nested condition groups.';
+      if (hasExtraFields(['operator', 'conditions']) || !Array.isArray(conditions) || !conditions.length) {
+        return 'An AND or OR group needs a nonempty conditions array.';
+      }
+      if (conditions.length > 50) return 'Use at most 50 conditions.';
+      for (const child of conditions) {
+        const error = check(child, groupDepth + 1);
+        if (error) return error;
+      }
+      return;
+    }
+    if (typeof field !== 'string' || !parseEditorFieldPath(field)) return 'Enter a valid field path, such as budget.';
+    if (++comparisons > 50) return 'Use at most 50 conditions.';
+    switch (operator) {
+      case 'greaterThan': case 'greaterThanOrEqual': case 'lessThan': case 'lessThanOrEqual':
+        if (typeof threshold !== 'number') return 'The comparison value must be a JSON number. Enter 50000 without quotes.';
+        break;
+      case 'equals': case 'notEquals':
+        if (threshold === undefined || (threshold !== null && typeof threshold === 'object')) {
+          return 'Use a string, number, boolean, or null as the comparison value.';
+        }
+        break;
+      case 'exists': case 'notExists':
+        if (hasExtraFields(['field', 'operator'])) return 'Exists and Not Exists use only field and operator.';
+        return;
+      default:
+        return 'Use a supported operator such as greaterThan or equals.';
+    }
+    if (hasExtraFields(['field', 'operator', 'value'])) return 'A comparison uses only field, operator, and value.';
+  }
+  return check(definition, 0);
 }
 
 export function parseNodeSettings(kind: JsonNodeKind, text: string): { config: Record<string, WorkflowJson> } | { error: string } {
@@ -164,6 +207,10 @@ export function parseNodeSettings(kind: JsonNodeKind, text: string): { config: R
   if (new TextEncoder().encode(JSON.stringify(config)).length > limitKiB * 1024) {
     return { error: `The configuration must fit within ${limitKiB} KiB.` };
   }
+  if (kind === 'condition') {
+    const error = conditionSettingsError(config);
+    if (error) return { error };
+  }
   return { config };
 }
 
@@ -175,6 +222,25 @@ export function parseDuration(value: string) {
   const duration = Number(value);
   return /^\d+$/.test(value) && Number.isInteger(duration) && duration >= 1 && duration <= 60_000
     ? duration : null;
+}
+
+export function describeInvalidWorkflowFields(fields: unknown, nodes: WorkflowNode[]) {
+  if (!Array.isArray(fields)) return;
+  const settingNames = new Map([
+    ['operator', 'operator'], ['field', 'field path'], ['value', 'comparison value'],
+    ['text', 'message text'], ['budgetPath', 'budget source path'], ['emailPath', 'email source path'],
+    ['namePath', 'name source path'], ['recipientPath', 'recipient source path'],
+    ['recipientEmail', 'recipient email'], ['durationMs', 'duration'], ['url', 'URL'],
+  ]);
+  for (const field of fields) {
+    if (typeof field !== 'string') continue;
+    const nodeIndex = /^nodes\.(\d+)(?:\.|$)/.exec(field)?.[1];
+    if (nodeIndex === undefined) continue;
+    const node = nodes[Number(nodeIndex)];
+    if (!node) continue;
+    const setting = settingNames.get(field.split('.').at(-1) ?? '');
+    return `Check the ${setting ?? 'settings'} on ${nodeCatalog[node.type].label} (Node ${Number(nodeIndex) + 1}).`;
+  }
 }
 
 function sortJsonKeys(value: WorkflowJson): WorkflowJson {
@@ -244,6 +310,10 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
     } else {
       if (node.type === 'saveLead' && !Object.values(node.data).every(validLeadPath)) {
         return { error: 'Save Lead needs valid source field paths for name, email, and budget.' };
+      }
+      if (node.type === 'sendSlack') {
+        const error = slackTextError(node.data.text);
+        if (error) return { error };
       }
       if (node.type === 'sendEmail') {
         const [error] = Object.values(emailSettingsErrors(node.data));

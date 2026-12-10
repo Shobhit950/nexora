@@ -1,7 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
 export function webhookEncryptionKey() {
-  const config = process.env.WEBHOOK_ENCRYPTION_KEY;
+  return readEncryptionKey(process.env.WEBHOOK_ENCRYPTION_KEY);
+}
+
+export function readEncryptionKey(config: string | undefined) {
   if (!config || !/^[A-Za-z0-9+/]{43}=$/.test(config)) return undefined;
   const key = Buffer.from(config, 'base64');
   return key.length === 32 && key.toString('base64') === config ? key : undefined;

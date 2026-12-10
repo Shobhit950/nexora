@@ -18,8 +18,13 @@ export function isSafeWorkflowJson(value: unknown, depth = 0): value is Workflow
   return Object.entries(value).every(([key, entry]) => !unsafeKeys.has(key) && isSafeWorkflowJson(entry, depth + 1));
 }
 
+export function looksLikeSlackWebhook(value: string): boolean {
+  return /\bhooks\.slack\.com\/services\/[\w-]+\/[\w-]+\/[\w-]+/i.test(value);
+}
+
 export function looksLikeCredential(value: string): boolean {
-  return /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
+  return looksLikeSlackWebhook(value) ||
+    /(?:^|\s)(?:Bearer|Basic)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(value);
 }
 
 export function containsCredential(value: WorkflowJsonValue): boolean {

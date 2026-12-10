@@ -8,12 +8,13 @@ import { createServer } from 'vite';
 const server = await createServer({
   configFile: false,
   plugins: [react()],
+  optimizeDeps: { noDiscovery: true, include: [] },
   server: { middlewareMode: true, ws: false, watch: null },
 });
 after(() => server.close());
 
 const folder = '/src/components/workflow-editor/';
-const { createNode, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
+const { createNode, describeInvalidWorkflowFields, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
 const { emailSettingsErrors } = await server.ssrLoadModule(folder + 'sendEmailDraft.ts');
 const { graphHistoryReducer } = await server.ssrLoadModule(folder + 'useGraphHistory.ts');
 const { NodeInspector } = await server.ssrLoadModule(folder + 'WorkflowPanels.tsx');
@@ -26,6 +27,34 @@ function emailGraph() {
   const send = createNode('sendEmail', { x: 200, y: 0 });
   return { nodes: [trigger, { ...send, data }], edges: [{ id: 'send', source: trigger.id, target: send.id }] };
 }
+
+test('Condition settings identify invalid operators and quoted numeric thresholds before save', () => {
+  const trigger = createNode('manualTrigger', { x: 0, y: 0 });
+  const condition = createNode('condition', { x: 200, y: 0 });
+  const graph = { nodes: [trigger, condition], edges: [{ id: 'condition', source: trigger.id, target: condition.id }] };
+  condition.data.json = JSON.stringify({ field: 'budget', operator: 'greaterThan', value: '50000' });
+  assert.match(prepareGraph(graphDraft(graph)).error, /JSON number.*without quotes/i);
+  condition.data.json = JSON.stringify({ field: 'budget', operator: '>', value: 50000 });
+  assert.match(prepareGraph(graphDraft(graph)).error, /supported operator/);
+  condition.data.json = JSON.stringify({ field: 'budget', operator: 'greaterThan', value: 50000 });
+  const saved = prepareGraph(graphDraft(graph)).graph;
+  assert.equal(saved.nodes[1].data.value, 50000);
+  assert.equal(describeInvalidWorkflowFields(['nodes.1.data.value'], saved.nodes),
+    'Check the comparison value on Condition (Node 2).');
+});
+test('Send Slack Message settings serialize as text without connection credentials', () => {
+  const trigger = createNode('manualTrigger', { x: 0, y: 0 });
+  const slack = createNode('sendSlack', { x: 200, y: 0 });
+  const graph = { nodes: [trigger, slack], edges: [{ id: 'post', source: trigger.id, target: slack.id }] };
+  assert.equal(nodeCatalog.sendSlack.label, 'Send Slack Message');
+  assert.match(prepareGraph(graphDraft(graph)).error, /Slack message/);
+  slack.data.text = 'New lead {{customer.name}}';
+  const saved = prepareGraph(graphDraft(graph)).graph;
+  assert.deepEqual(saved.nodes[1].data, { text: 'New lead {{customer.name}}' });
+  assert.deepEqual(prepareGraph(graphDraft(hydrateGraph(saved))).graph, saved);
+  slack.data.text = 'https://hooks.slack.com/services/T00000000/B00000000/mock_only_webhook_token';
+  assert.match(prepareGraph(graphDraft(graph)).error, /credentials/i);
+});
 
 test('Send Email palette node validates settings and round-trips through saved workflow JSON', () => {
   assert.equal(nodeCatalog.sendEmail.label, 'Send Email');

@@ -18,6 +18,18 @@ export const users = pgTable('users', {
   uniqueIndex('users_email_unique').on(sql`lower(${table.email})`),
 ]);
 
+export type SlackConnectionState = 'configured' | 'verified' | 'needs-attention';
+
+export const slackConnections = pgTable('slack_connections', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  encryptedUrl: text('encrypted_url').notNull(),
+  state: varchar('state', { length: 20 }).$type<SlackConnectionState>().default('configured').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+}, table => [
+  check('slack_connection_state_valid', sql`(${table.state} = 'configured' and ${table.verifiedAt} is null)
+    or (${table.state} = 'verified' and ${table.verifiedAt} is not null) or ${table.state} = 'needs-attention'`),
+]);
+
 export const sessions = pgTable('sessions', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

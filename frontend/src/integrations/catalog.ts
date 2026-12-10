@@ -4,7 +4,7 @@ type UnverifiedStatus = 'not-configured' | 'unavailable';
 
 export type IntegrationStatus =
   | { source: 'unverified'; state: UnverifiedStatus }
-  | { source: 'backend'; state: UnverifiedStatus | 'connected' | 'needs-attention' };
+  | { source: 'backend'; state: UnverifiedStatus | 'connected' | 'configured' | 'verified' | 'needs-attention' };
 
 export type IntegrationDefinition = {
   id: IntegrationId;
@@ -21,9 +21,9 @@ export const integrationCatalog: readonly IntegrationDefinition[] = [
     description: 'Notify your team in Slack when a workflow reaches an important step.',
     capability: 'Channel notifications',
     guidance: {
-      availability: 'Setup unavailable',
+      availability: 'Incoming webhook',
       title: 'Setup details',
-      instructions: 'When setup opens, enable incoming webhooks for a Slack app and authorize the channel that should receive workflow notifications.',
+      instructions: 'Enable incoming webhooks for a Slack app and authorize the channel that should receive workflow notifications.',
     },
   },
   {

@@ -162,8 +162,30 @@
 
 .integration-status svg { flex: none; }
 .integration-status[data-status='connected'] { --status-ink: var(--dashboard-green); }
+.integration-status[data-status='verified'] { --status-ink: var(--dashboard-green); }
+.integration-status[data-status='configured'] { --status-ink: #ffd68f; }
 .integration-status[data-status='needs-attention'] { --status-ink: #ffd68f; }
 .integration-status[data-status='unavailable'] { --status-ink: #b9b6c8; }
+.integration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.integration-connection-actions, .integration-card > .integration-feedback {
+  margin: 0 var(--integration-padding) 12px;
+}
+.integration-actions .integrations-workflows-link { margin: 0; }
+.integration-actions button:disabled { opacity: .6; cursor: wait; }
+.integration-feedback { color: var(--dashboard-muted); font-size: .82rem; overflow-wrap: anywhere; }
+.integration-feedback[data-error='true'] { color: #ffadbf; }
+.integration-slack-dialog {
+  position: fixed; inset: 0; margin: auto; width: min(460px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px); overflow: auto; padding: 22px;
+  border: 1px solid #6b5088; border-radius: 14px; color: #f5ecff; background: #181223;
+}
+.integration-slack-dialog::backdrop { background: #0c0818b8; }
+.integration-slack-dialog form { display: grid; gap: 12px; }
+.integration-slack-dialog input {
+  min-width: 0; width: 100%; padding: 9px 12px; border: 1px solid #896ca7; border-radius: 8px;
+  background: #21182e; color: #f5ecff;
+}
+.integration-slack-dialog input:focus-visible { outline: 2px solid #ccb2fb; outline-offset: 2px; }
 .integration-card h3 { font: 680 1.45rem/1.2 var(--display); letter-spacing: -.025em; }
 
 .integration-description, .integration-details > p, .integrations-help p {

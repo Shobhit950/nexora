@@ -11,7 +11,7 @@ import { WorkflowStatusBadge } from '../components/dashboard/WorkflowStatusBadge
 import { AiWorkflowDialog } from '../components/workflow-editor/AiWorkflowDialog';
 import { layoutGeneratedGraph } from '../components/workflow-editor/generatedLayout';
 import {
-  createEdge, createNode, executionGraphHint, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
+  createEdge, createNode, describeInvalidWorkflowFields, executionGraphHint, graphDraft, graphSignature, GRID_SPACING, hydrateGraph, isValidConnection, MAX_NODES, prepareGraph,
   type ConnectionEndpoints, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
 } from '../components/workflow-editor/graph';
 import { WorkflowCanvas } from '../components/workflow-editor/WorkflowCanvas';
@@ -287,7 +287,10 @@ function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initia
       return baseline.signature;
     } catch (error) {
       recoverExpiredSession(error);
-      setError(authError(error, 'Unable to save the workflow. Your changes are still here. Try again.').message);
+      const validation = isAxiosError<{ fields?: unknown }>(error) && error.response?.status === 400
+        ? describeInvalidWorkflowFields(error.response.data?.fields, prepared.graph.nodes)
+        : undefined;
+      setError(validation ?? authError(error, 'Unable to save the workflow. Your changes are still here. Try again.').message);
       return null;
     } finally {
       saving.current = false;

@@ -1,7 +1,8 @@
-﻿import { ArrowRight, CircleDot, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowRight, CircleDot, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Fragment, useId, useState } from 'react';
 import { Dropdown } from '../Dropdown';
 import { HttpRequestSettings } from './HttpRequestSettings';
+import { maxSlackText, slackTextError } from './sendEmailDraft';
 import { SendEmailSettings } from './SendEmailSettings';
 import { WebhookSettings } from './WebhookSettings';
 import {
@@ -91,6 +92,7 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
   const edge = count === 1 ? selectedEdges[0] : undefined;
   const invalidDuration = node?.type === 'delay' && parseDuration(node.data.durationMs) === null;
   const jsonSettings = node?.type === 'mapping' || node?.type === 'condition' ? parseNodeSettings(node.type, node.data.json) : undefined;
+  const slackError = node?.type === 'sendSlack' ? slackTextError(node.data.text) : undefined;
   const jsonError = jsonSettings && 'error' in jsonSettings ? jsonSettings.error : undefined;
 
   return (
@@ -128,6 +130,15 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'http-' + node.id + '-' + field)} />}
         {node.type === 'sendEmail' && <SendEmailSettings data={node.data} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'email-' + node.id + '-' + field)} />}
+        {node.type === 'sendSlack' && <div className="editor-field">
+          <label htmlFor={inputId}>Message text</label>
+          <textarea id={inputId} rows={6} maxLength={maxSlackText} value={node.data.text}
+            aria-invalid={Boolean(slackError)} aria-describedby={inputId + '-hint'} onBlur={onFinishEdit}
+            onChange={event => onUpdate({ ...node, data: { text: event.target.value } }, 'slack-' + node.id)} />
+          <p id={inputId + '-hint'} className={slackError ? 'editor-field-error' : 'editor-panel-hint'}>
+            {slackError ?? 'Use placeholders such as {{name}}. The message goes to the channel connected in Integrations.'}
+          </p>
+        </div>}
         {node.type === 'saveLead' && <>
           <p className="editor-panel-hint">Enter paths such as <code>data.email</code>. The budget field must contain a nonnegative number.</p>
           {([['namePath', 'Name'], ['emailPath', 'Email'], ['budgetPath', 'Budget']] as const).map(([field, label]) => {
@@ -149,7 +160,7 @@ export function NodeInspector({ graph, workflowId, dirty, onUpdate, onConnect, o
             onChange={event => onUpdate({ ...node, data: { json: event.target.value } }, 'json-' + node.id)} />
           <p id={inputId + '-hint'} className={jsonError ? 'editor-field-error' : 'editor-panel-hint'}>
             {jsonError ?? (node.type === 'mapping' ? 'Set source and target field paths. Use replace to output only mapped fields.'
-              : 'Compare a field or group conditions with AND or OR. An unconnected selected output ends the run.')}
+              : 'Use an operator such as greaterThan and a numeric value without quotes. An unconnected selected output ends the run.')}
           </p>
         </div>}
         <Connections node={node} graph={graph} onConnect={onConnect} />

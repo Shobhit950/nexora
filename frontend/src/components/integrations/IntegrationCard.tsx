@@ -1,5 +1,5 @@
 import { AtSign, ChevronDown, Mail, MailCheck, MessageSquare, Send } from 'lucide-react';
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { IntegrationDefinition, IntegrationStatus } from '../../integrations/catalog';
 import { IntegrationStatusBadge } from './IntegrationStatusBadge';
 
@@ -13,9 +13,10 @@ const icons = {
   resend: { brand: Send, capability: MailCheck },
 };
 
-export function IntegrationCard({ integration, status }: {
+export function IntegrationCard({ integration, status, children }: {
   integration: IntegrationDefinition;
   status: IntegrationStatus;
+  children?: ReactNode;
 }) {
   const titleId = useId();
   const { brand: BrandIcon, capability: CapabilityIcon } = icons[integration.id];
@@ -34,6 +35,7 @@ export function IntegrationCard({ integration, status }: {
         </div>
         <p className="integration-capability"><CapabilityIcon size={16} aria-hidden="true" />{integration.capability}</p>
       </div>
+      {children}
       <details className="integration-details">
         <summary>
           <span className="integration-detail-title">{title}<span className="sr-only"> for {integration.name}</span></span>

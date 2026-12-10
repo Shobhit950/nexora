@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { IntegrationCard } from '../components/integrations/IntegrationCard';
 import { integrationCatalog, integrationStatusFallbacks } from '../integrations/catalog';
+import { SlackConnectionCard } from '../components/integrations/SlackConnectionCard';
 import './integrations.css';
 
 export function IntegrationsPage() {
@@ -31,7 +32,8 @@ export function IntegrationsPage() {
       <section className="integrations-providers" aria-labelledby="integrations-providers-title">
         <h2 id="integrations-providers-title">Providers</h2>
         <div className="integrations-grid">
-          {integrationCatalog.map(integration => (
+          {integrationCatalog.map(integration => integration.id === 'slack' ?
+            <SlackConnectionCard key={integration.id} integration={integration} /> : (
             <IntegrationCard key={integration.id} integration={integration} status={integrationStatusFallbacks[integration.id]} />
           ))}
         </div>

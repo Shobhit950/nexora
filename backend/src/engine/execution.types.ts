@@ -4,6 +4,7 @@ import type { HttpRequestConfig } from '../validators/http-request.schema';
 import type { EngineWorkflowNode } from '../validators/workflow-graph.schema';
 import type { LeadWriter } from './executors/save-lead.executor';
 import type { EmailSender } from './executors/send-email.executor';
+import type { SlackSender } from './executors/send-slack.executor';
 
 export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
 
@@ -11,6 +12,7 @@ export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
 export type WorkflowActions = {
   writeLead?: LeadWriter;
   sendEmail?: EmailSender;
+  sendSlack?: SlackSender;
 };
 
 export type ExecutionOptions = WorkflowActions & {

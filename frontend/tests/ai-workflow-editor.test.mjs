@@ -10,6 +10,7 @@ import { createServer } from 'vite';
 const server = await createServer({
   configFile: false,
   plugins: [react()],
+  optimizeDeps: { noDiscovery: true, include: [] },
   server: { middlewareMode: true, ws: false, watch: null },
 });
 after(() => server.close());
