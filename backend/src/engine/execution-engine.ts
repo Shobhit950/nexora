@@ -64,6 +64,7 @@ function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal:
     case 'manualTrigger':
       return executeManualTrigger(input);
     case 'webhookTrigger':
+    case 'scheduleTrigger':
       return input;
     case 'transform':
       return executeTransform(input, node.data.operation);
@@ -137,6 +138,19 @@ async function runNode(
 /** Run a saved graph or in-memory fixture. The optional input defaults to JSON null. */
 export function executeWorkflow(graph: unknown, initialInput: unknown = null, options: ExecutionOptions = {}): Promise<ExecutionResult> {
   return executeGraph(graph, initialInput, options, 'manualTrigger');
+}
+
+export type ScheduleExecutionInput = {
+  triggerType: 'schedule';
+  scheduleId: string;
+  occurrenceId: string;
+  scheduledAt: string;
+  startedAt: string;
+  timezone: string;
+};
+
+export function executeScheduledWorkflow(graph: unknown, input: ScheduleExecutionInput, options: ExecutionOptions) {
+  return executeGraph(graph, input, options, 'scheduleTrigger');
 }
 
 /** Run an event accepted by the webhook verification and delivery store. */

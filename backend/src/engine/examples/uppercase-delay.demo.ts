@@ -16,6 +16,7 @@ const input: WorkflowJsonValue = { text: 'hello nexora' };
 const labels: Record<NodeExecutionResult['nodeType'], string> = {
   manualTrigger: 'Manual Trigger',
   webhookTrigger: 'Webhook Trigger',
+  scheduleTrigger: 'Schedule Trigger',
   transform: 'Transform (uppercase)',
   delay: 'Delay (1000 ms)',
   httpRequest: 'HTTP Request',

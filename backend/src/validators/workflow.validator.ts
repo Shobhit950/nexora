@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { workflowStatus } from '../db/schema';
 import type { WorkflowEdge, WorkflowNode } from '../db/workflow.types';
 import { getPublicHttpHost } from '../engine/http/http-destination';
+import { validateExecutionGraph } from '../engine/graph-validator';
 import { savedWorkflowNodesSchema, workflowEdgesSchema } from './workflow-graph.schema';
 import { looksLikeSlackWebhook } from './workflow-json';
 
@@ -27,6 +28,7 @@ export const updateWorkflowSchema = z.strictObject({
   description: description.nullable().optional(),
   nodes: savedWorkflowNodesSchema.optional(),
   edges: workflowEdgesSchema.optional(),
+  disableSchedule: z.literal(true).optional(),
 }).refine(patch => Object.keys(patch).length > 0, 'Supply at least one workflow field.');
 
 export type CreateWorkflowInput = z.infer<typeof createWorkflowSchema>;
@@ -48,5 +50,11 @@ export function workflowGraphError(nodes: WorkflowNode[], edges: WorkflowEdge[])
     if (node.type !== 'httpRequest') continue;
     const url = typeof node.data.url === 'string' ? URL.parse(node.data.url) : null;
     if (!url || !getPublicHttpHost(url)) return 'HTTP Request requires a public destination. Local and private hosts are blocked.';
+  }
+  const triggers = nodes.filter(node => ['manualTrigger', 'webhookTrigger', 'scheduleTrigger'].includes(node.type));
+  if (triggers.length > 1) return 'A workflow can have only one trigger.';
+  if (triggers[0]?.type === 'scheduleTrigger') {
+    const graph = validateExecutionGraph({ nodes, edges }, true, 'scheduleTrigger');
+    if (!graph.valid) return graph.issues[0]?.message ?? 'The scheduled workflow graph is invalid.';
   }
 }

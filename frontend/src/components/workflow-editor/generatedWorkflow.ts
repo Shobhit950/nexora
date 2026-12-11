@@ -3,6 +3,7 @@ import type { WorkflowEdge, WorkflowNode } from '../../services/workflowApi';
 import { workflowJsonProblem } from './executionPresentation';
 import { parseEditorFieldPath } from './fieldPath';
 import { executionGraphHint, graphDraft, hydrateGraph, isNodeKind, MAX_EDGES, MAX_NODES, type EditorGraph, type NodeKind } from './graph';
+import { isScheduleConfig } from './scheduleDraft';
 
 type ConfigurationNotice = { nodeId: string; field: string; message: string };
 export type GeneratedWorkflow = {
@@ -36,6 +37,7 @@ function hasConditionSettings(config: unknown): boolean {
 function hasNodeSettings(type: NodeKind, data: Record<string, unknown>) {
   switch (type) {
     case 'manualTrigger': case 'webhookTrigger': return Object.keys(data).length === 0;
+    case 'scheduleTrigger': return isScheduleConfig(data);
     case 'delay': return typeof data.durationMs === 'number';
     case 'transform': return typeof data.operation === 'string';
     case 'httpRequest': return (data.method === 'GET' || data.method === 'POST') && typeof data.url === 'string' &&

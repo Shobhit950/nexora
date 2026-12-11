@@ -174,3 +174,23 @@ test('Send Email propagates cancellation and workflow timeout to the SDK request
   assert.equal(transport.requests.length, 2);
   assert.ok(transport.requests.every(request => request.signal.aborted));
 });
+
+test('live scheduled email uses its own recipient limit and a stable occurrence key', async t => {
+  t.mock.method(Date, 'now', () => 1_800_000_180_000);
+  const transport = mockResend(t);
+  process.env.EMAIL_SEND_MODE = 'live';
+  process.env.EMAIL_WEBHOOK_RECIPIENTS = message.to;
+  delete process.env.EMAIL_SCHEDULE_RECIPIENTS;
+  const scheduled = { ...context, trigger: 'schedule' as const };
+  const send = workflowEmailSender(scheduled);
+  const signal = new AbortController().signal;
+  await assert.rejects(send(message, 'email', signal), /recipient is not approved/);
+  assert.equal(transport.requests.length, 0);
+  process.env.EMAIL_SCHEDULE_RECIPIENTS = message.to;
+  await send(message, 'email', signal);
+  await workflowEmailSender(scheduled)(message, 'email', signal);
+  await workflowEmailSender({ ...scheduled, executionId: randomUUID() })(message, 'email', signal);
+  assert.equal(transport.requests.length, 3);
+  assert.equal(transport.requests[0]?.key, transport.requests[1]?.key);
+  assert.notEqual(transport.requests[0]?.key, transport.requests[2]?.key);
+});

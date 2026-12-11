@@ -127,6 +127,7 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
 
 export const executionStatus = pgEnum('execution_status',
   ['success', 'failed', 'cancelled'] as const satisfies readonly ExecutionStatus[]);
+export const executionSource = pgEnum('execution_source', ['manual', 'webhook', 'schedule']);
 
 function isRedactedPayload(column: AnyPgColumn) {
   return sql`coalesce(
@@ -160,6 +161,7 @@ export const executions = pgTable('executions', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   workflowId: uuid('workflow_id').references(() => workflows.id, { onDelete: 'set null' }),
   workflowNameSnapshot: varchar('workflow_name_snapshot', { length: 120 }).notNull(),
+  source: executionSource('source').default('manual').notNull(),
   status: executionStatus('status').notNull(),
   input: jsonb('input').$type<ExecutionPayloadSummary>().notNull(),
   output: jsonb('output').$type<ExecutionPayloadSummary>(),
@@ -198,6 +200,42 @@ export const executionSteps = pgTable('execution_steps', {
   check('execution_steps_order_valid', sql`${table.stepOrder} >= 0`),
   check('execution_steps_condition_result_valid', sql`${table.conditionResult} is null or (${table.nodeType} = 'condition' and ${table.status} = 'success')`),
   ...executionResultChecks(table, 'execution_steps'),
+]);
+
+const scheduleTimestamp = (name: string) => timestamp(name, { withTimezone: true });
+
+export const workflowSchedules = pgTable('workflow_schedules', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workflowId: uuid('workflow_id').notNull().unique(),
+  userId: uuid('user_id').notNull(),
+  enabled: boolean('enabled').default(false).notNull(),
+  revision: uuid('revision').defaultRandom().notNull(),
+  nextRunAt: scheduleTimestamp('next_run_at'),
+  lastRunAt: scheduleTimestamp('last_run_at'),
+  createdAt: scheduleTimestamp('created_at').defaultNow().notNull(),
+  updatedAt: scheduleTimestamp('updated_at').defaultNow().notNull(),
+}, table => [
+  foreignKey({ name: 'workflow_schedules_owner_fk', columns: [table.workflowId, table.userId], foreignColumns: [workflows.id, workflows.userId] }).onDelete('cascade'),
+  index('workflow_schedules_due_idx').on(table.nextRunAt, table.id).where(sql`${table.enabled} = true`),
+  index('workflow_schedules_owner_idx').on(table.userId),
+  check('workflow_schedules_next_run_valid', sql`${table.enabled} = (${table.nextRunAt} is not null)`),
+]);
+
+export const scheduleOccurrenceState = pgEnum('schedule_occurrence_state', ['claimed', 'running', 'finished', 'abandoned']);
+export const scheduleOccurrences = pgTable('schedule_occurrences', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scheduleId: uuid('schedule_id').notNull().references(() => workflowSchedules.id, { onDelete: 'cascade' }),
+  revision: uuid('revision').notNull(),
+  scheduledAt: scheduleTimestamp('scheduled_at').notNull(),
+  claimedAt: scheduleTimestamp('claimed_at').notNull(),
+  leaseUntil: scheduleTimestamp('lease_until').notNull(),
+  startedAt: scheduleTimestamp('started_at'),
+  state: scheduleOccurrenceState('state').default('claimed').notNull(),
+  executionId: uuid('execution_id').unique().references(() => executions.id, { onDelete: 'set null' }),
+}, table => [
+  uniqueIndex('schedule_occurrences_identity_idx').on(table.scheduleId, table.revision, table.scheduledAt),
+  uniqueIndex('schedule_occurrences_in_flight_idx').on(table.scheduleId).where(sql`${table.state} in ('claimed', 'running')`),
+  index('schedule_occurrences_recovery_idx').on(table.leaseUntil, table.id).where(sql`${table.state} in ('claimed', 'running')`),
 ]);
 
 export const usersRelations = relations(users, ({ many }) => ({

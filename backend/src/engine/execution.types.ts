@@ -6,7 +6,7 @@ import type { LeadWriter } from './executors/save-lead.executor';
 import type { EmailSender } from './executors/send-email.executor';
 import type { SlackSender } from './executors/send-slack.executor';
 
-export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger';
+export type ExecutionTrigger = 'manualTrigger' | 'webhookTrigger' | 'scheduleTrigger';
 
 /** Capabilities bound to an owner-scoped workflow by the server entry point. */
 export type WorkflowActions = {

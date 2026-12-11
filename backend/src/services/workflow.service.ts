@@ -1,6 +1,7 @@
 import { and, count, desc, eq, ilike } from 'drizzle-orm';
 import { db } from '../config/db';
 import { workflows } from '../db/schema';
+import { syncScheduleAfterEdit } from '../scheduling/schedule.service';
 import {
   workflowGraphError,
   type CreateWorkflowInput,
@@ -62,16 +63,20 @@ export async function updateWorkflow(userId: string, id: string, patch: UpdateWo
 
   return db.transaction(async tx => {
     // Lock the current graph so concurrent partial updates cannot orphan edges.
-    const [current] = await tx.select({ nodes: workflows.nodes, edges: workflows.edges })
-      .from(workflows).where(where).for('update');
+    const [current] = await tx.select().from(workflows).where(where).for('no key update');
     if (!current) return undefined;
 
-    if (patch.nodes !== undefined || patch.edges !== undefined) {
-      const error = workflowGraphError(patch.nodes ?? current.nodes, patch.edges ?? current.edges);
+    const { disableSchedule = false, ...fields } = patch;
+    let status = current.status;
+    if (fields.nodes !== undefined || fields.edges !== undefined || disableSchedule) {
+      const edited = { ...current, nodes: fields.nodes ?? current.nodes, edges: fields.edges ?? current.edges };
+      const error = workflowGraphError(edited.nodes, edited.edges);
       if (error) throw new InvalidWorkflowGraphError(error);
+      status = await syncScheduleAfterEdit(tx, current, edited, disableSchedule) ?? status;
     }
 
-    const [workflow] = await tx.update(workflows).set(patch).where(where).returning();
+    const updatedAt = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
+    const [workflow] = await tx.update(workflows).set({ ...fields, status, updatedAt }).where(where).returning();
     return workflow;
   });
 }

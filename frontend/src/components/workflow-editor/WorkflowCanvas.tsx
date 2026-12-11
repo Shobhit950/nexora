@@ -13,7 +13,7 @@ import {
 import { WorkflowNodeCard } from './WorkflowNodes';
 
 const nodeTypes = {
-  manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
+  manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, scheduleTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
   delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard, mapping: WorkflowNodeCard, condition: WorkflowNodeCard,
   saveLead: WorkflowNodeCard,
   sendEmail: WorkflowNodeCard,

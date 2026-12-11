@@ -12,7 +12,6 @@ export const generateWorkflowSchema = z.strictObject({
 });
 
 export const unsupportedWorkflowFeatures = {
-  scheduledTrigger: 'Nexora supports manual and signed webhook triggers. Scheduled triggers are unavailable.',
   gmailOAuth: 'Nexora can send plain-text email through Resend. Gmail OAuth and inbox access are unavailable.',
   autonomousAgent: 'This endpoint generates workflow drafts. Autonomous AI agent nodes are unavailable.',
   authenticatedHttp: 'HTTP Request nodes support public endpoints without authentication credentials.',

@@ -56,6 +56,41 @@ test('Send Slack Message settings serialize as text without connection credentia
   assert.match(prepareGraph(graphDraft(graph)).error, /credentials/i);
 });
 
+test('Schedule Trigger round-trips interval, daily and weekly settings without activation state', () => {
+  const trigger = createNode('scheduleTrigger', { x: 0, y: 0 });
+  for (const [data, config] of [
+    [{ mode: 'interval', unit: 'hours', every: '02' }, { mode: 'interval', every: 2, unit: 'hours' }],
+    [{ mode: 'daily', time: '00:00', timezone: 'America/New_York' }, { mode: 'daily', time: '00:00', timezone: 'America/New_York' }],
+    [{ mode: 'weekly', time: '09:00', timezone: 'Asia/Kolkata', weekday: 'monday' },
+      { mode: 'weekly', time: '09:00', timezone: 'Asia/Kolkata', weekday: 'monday' }],
+  ]) {
+    const graph = { nodes: [{ ...trigger, data }], edges: [] };
+    const saved = prepareGraph(graphDraft(graph)).graph;
+    assert.deepEqual(saved.nodes[0].data, config);
+    assert.deepEqual(prepareGraph(graphDraft(hydrateGraph(saved))).graph, saved);
+    assert.equal(graphSignature(graphDraft(hydrateGraph(saved))), graphSignature(graphDraft(graph)));
+  }
+});
+
+test('the editor blocks invalid schedules, mixed triggers and disconnected scheduled graphs', () => {
+  const trigger = createNode('scheduleTrigger', { x: 0, y: 0 });
+  for (const [data, pattern] of [
+    [{ mode: 'interval', unit: 'hours', every: '0' }, /whole number/],
+    [{ mode: 'interval', unit: 'hours', every: '169' }, /168/],
+    [{ mode: 'interval', unit: 'seconds', every: '7' }, /minutes or hours/],
+    [{ mode: 'daily', time: '24:00', timezone: 'UTC' }, /HH:mm/],
+    [{ mode: 'daily', time: '09:00', timezone: '+05:30' }, /IANA timezone/],
+    [{ mode: 'weekly', time: '09:00', timezone: 'UTC', weekday: 'someday' }, /weekday/],
+  ]) {
+    const graph = { nodes: [{ ...trigger, data }], edges: [] };
+    assert.match(prepareGraph(graphDraft(graph)).error, pattern);
+  }
+  for (const [kind, pattern] of [['manualTrigger', /one trigger/], ['webhookTrigger', /one trigger/], ['delay', /Connect every node/]]) {
+    const graph = { nodes: [trigger, createNode(kind, { x: 200, y: 0 })], edges: [] };
+    assert.match(prepareGraph(graphDraft(graph)).error, pattern);
+  }
+});
+
 test('Send Email palette node validates settings and round-trips through saved workflow JSON', () => {
   assert.equal(nodeCatalog.sendEmail.label, 'Send Email');
   assert.equal(createNode('sendEmail', { x: 0, y: 0 }).data.recipientPath, 'email');

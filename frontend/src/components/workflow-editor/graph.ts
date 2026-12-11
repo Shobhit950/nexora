@@ -4,6 +4,7 @@ import type { WorkflowJson } from '../../services/workflowExecution';
 import { workflowJsonProblem } from './executionPresentation';
 import { hydrateHttpRequest, prepareHttpRequest, type HttpRequestDraft } from './httpRequestDraft';
 import { parseEditorFieldPath } from './fieldPath';
+import { defaultSchedule, prepareSchedule, scheduleDraft, type ScheduleDraft } from './scheduleDraft';
 import { emailSettingsErrors, slackTextError } from './sendEmailDraft';
 
 export const MAX_NODES = 100;
@@ -19,6 +20,7 @@ export const operations = ['trim', 'uppercase', 'lowercase'] as const satisfies 
 export const nodeCatalog = {
   manualTrigger: { label: 'Manual Trigger', description: 'Start when triggered manually', color: '#c5a0fc' },
   webhookTrigger: { label: 'Webhook Trigger', description: 'Start from a signed event', color: '#d0a5fa' },
+  scheduleTrigger: { label: 'Schedule Trigger', description: 'Start on a recurring schedule', color: '#c5a0fc' },
   transform: { label: 'Transform', description: 'Change the format of text', color: '#91ddef' },
   delay: { label: 'Delay', description: 'Wait for a set duration', color: '#f0bc84' },
   httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
@@ -33,9 +35,10 @@ type JsonNodeKind = 'mapping' | 'condition';
 const defaultMapping = { output: 'merge', onMissing: 'error' } as const satisfies Pick<MappingConfig, 'output' | 'onMissing'>;
 type JsonNodeDraft<Kind extends JsonNodeKind> = Pick<WorkflowNode, 'id' | 'position'> & { type: Kind; data: { json: string } };
 
-type DraftNode = Exclude<WorkflowNode, { type: 'delay' | 'httpRequest' | JsonNodeKind }>
+type DraftNode = Exclude<WorkflowNode, { type: 'delay' | 'httpRequest' | 'scheduleTrigger' | JsonNodeKind }>
   | (Omit<Extract<WorkflowNode, { type: 'delay' }>, 'data'> & { data: { durationMs: string } })
   | (Omit<Extract<WorkflowNode, { type: 'httpRequest' }>, 'data'> & { data: HttpRequestDraft })
+  | (Omit<Extract<WorkflowNode, { type: 'scheduleTrigger' }>, 'data'> & { data: ScheduleDraft })
   | JsonNodeDraft<'mapping'> | JsonNodeDraft<'condition'>;
 
 export type EditorNode = Node & DraftNode;
@@ -51,7 +54,7 @@ export function isNodeKind(value: string): value is NodeKind {
   return Object.hasOwn(nodeCatalog, value);
 }
 
-export const isTrigger = (type: NodeKind | undefined) => type === 'manualTrigger' || type === 'webhookTrigger';
+export const isTrigger = (type: NodeKind | undefined) => type === 'manualTrigger' || type === 'webhookTrigger' || type === 'scheduleTrigger';
 
 function newGraphId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -63,6 +66,7 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
   switch (type) {
     case 'manualTrigger': return { ...base, type, data: {} };
     case 'webhookTrigger': return { ...base, type, data: {} };
+    case 'scheduleTrigger': return { ...base, type, data: defaultSchedule() };
     case 'transform': return { ...base, type, data: { operation: 'trim' } };
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
     case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
@@ -114,6 +118,7 @@ export function hydrateGraph(workflow: Pick<Workflow, 'nodes' | 'edges'>): Edito
       const ariaLabel = nodeCatalog[node.type].label;
       if (node.type === 'delay') return { ...node, ariaLabel, data: { durationMs: String(node.data.durationMs) } };
       if (node.type === 'httpRequest') return { ...node, ariaLabel, data: hydrateHttpRequest(node.data) };
+      if (node.type === 'scheduleTrigger') return { ...node, ariaLabel, data: scheduleDraft(node.data) };
       if (node.type === 'mapping' || node.type === 'condition') {
         return { ...node, ariaLabel, data: { json: JSON.stringify(node.data, null, 2) } };
       }
@@ -139,6 +144,7 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
       switch (type) {
         case 'manualTrigger': return { ...base, type, data: {} };
         case 'webhookTrigger': return { ...base, type, data: {} };
+        case 'scheduleTrigger': return { ...base, type, data };
         case 'transform': return { ...base, type, data: { operation: data.operation } };
         case 'delay': return { ...base, type, data: { durationMs: data.durationMs } };
         case 'httpRequest': return { ...base, type, data };
@@ -231,6 +237,7 @@ export function describeInvalidWorkflowFields(fields: unknown, nodes: WorkflowNo
     ['text', 'message text'], ['budgetPath', 'budget source path'], ['emailPath', 'email source path'],
     ['namePath', 'name source path'], ['recipientPath', 'recipient source path'],
     ['recipientEmail', 'recipient email'], ['durationMs', 'duration'], ['url', 'URL'],
+    ['every', 'interval'], ['time', 'time'], ['timezone', 'timezone'], ['weekday', 'weekday'],
   ]);
   for (const field of fields) {
     if (typeof field !== 'string') continue;
@@ -255,6 +262,7 @@ export function graphSignature(draft: ReturnType<typeof graphDraft>) {
   return JSON.stringify({
     nodes: [...draft.nodes].sort(byId).map(node => {
       if (node.type === 'delay') return { ...node, data: { durationMs: parseDuration(node.data.durationMs) ?? node.data.durationMs } };
+      if (node.type === 'scheduleTrigger') return { ...node, data: sortJsonKeys(prepareSchedule(node.data).config ?? node.data) };
       if (node.type === 'saveLead' || node.type === 'sendEmail') return { ...node, data: sortJsonKeys(node.data) };
       if (node.type === 'httpRequest') {
         const config = prepareHttpRequest(node.data).config;
@@ -297,6 +305,10 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
       const durationMs = parseDuration(node.data.durationMs);
       if (durationMs === null) return { error: 'Each Delay node needs a whole number from 1 to 60,000 ms.' };
       nodes.push({ ...node, data: { durationMs } });
+    } else if (node.type === 'scheduleTrigger') {
+      const { config, errors } = prepareSchedule(node.data);
+      if (!config) return { error: 'Schedule Trigger. ' + Object.values(errors).find(Boolean) };
+      nodes.push({ ...node, data: config });
     } else if (node.type === 'httpRequest') {
       const { config, errors } = prepareHttpRequest(node.data);
       if (!config) return { error: 'HTTP Request. ' + Object.values(errors).find(Boolean) };
@@ -347,6 +359,11 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
   }
 
   const graph = { nodes, edges: draft.edges };
+  if (nodes.filter(node => isTrigger(node.type)).length > 1) return { error: 'Keep one trigger and remove the extras.' };
+  if (nodes.some(node => node.type === 'scheduleTrigger')) {
+    const error = executionTopologyHint(graph);
+    if (error) return { error };
+  }
   if (new TextEncoder().encode(JSON.stringify(graph)).length > 102_400) {
     return { error: 'This workflow is too large to save. Remove some connections and try again.' };
   }
@@ -357,9 +374,12 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
 export function executionGraphHint(draft: ReturnType<typeof graphDraft>, savedEdges: WorkflowEdge[]) {
   const prepared = prepareGraph(draft, savedEdges);
   if ('error' in prepared) return prepared.error;
-  const { nodes, edges } = prepared.graph;
+  return executionTopologyHint(prepared.graph);
+}
+
+function executionTopologyHint({ nodes, edges }: Pick<Workflow, 'nodes' | 'edges'>) {
   const triggers = nodes.filter(node => isTrigger(node.type));
-  if (!triggers.length) return 'Add a Manual Trigger or Webhook Trigger.';
+  if (!triggers.length) return 'Add a Manual, Webhook, or Schedule Trigger.';
   if (triggers.length > 1) return 'Keep one trigger and remove the extras.';
   if (triggers[0].type === 'webhookTrigger' && nodes.some(node => node.type === 'httpRequest')) {
     return 'Remove HTTP Request nodes from webhook workflows.';

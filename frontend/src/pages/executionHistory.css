@@ -93,7 +93,7 @@
 .history-summary-id code { color: #f0e3ff; font-size: .83rem; }
 .history-copy-status { color: #cdb4ff; font-size: .82rem; }
 .history-copy-status:empty { position: absolute; }
-.history-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.history-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .history-summary-grid > div { padding: 10px; border: 1px solid #3d3051; border-radius: 8px; background: #1f172c; }
 .history-summary-grid dd, .history-payloads dd { margin-top: 3px; color: #f1e7fc; font-size: .84rem; overflow-wrap: anywhere; }
 .history-payloads { display: grid; gap: 9px; padding: 11px; border: 1px solid #46365a; border-radius: 8px; background: #21182e; }

@@ -35,6 +35,12 @@ export type SendEmailConfig = { subject: string; text: string } & (
   | { recipientMode: 'static'; recipientEmail: string }
 );
 
+export type ScheduleConfig =
+  | { mode: 'interval'; every: number; unit: 'minutes' | 'hours' }
+  | { mode: 'daily'; time: string; timezone: string }
+  | { mode: 'weekly'; time: string; timezone: string;
+      weekday: 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday' };
+
 export type ConditionDefinition =
   | { field: string; operator: 'exists' | 'notExists' }
   | { field: string; operator: 'equals' | 'notEquals'; value: string | number | boolean | null }
@@ -44,6 +50,7 @@ export type ConditionDefinition =
 type WorkflowNodeSettings =
   | { type: 'manualTrigger'; data: Record<string, never> }
   | { type: 'webhookTrigger'; data: Record<string, never> }
+  | { type: 'scheduleTrigger'; data: ScheduleConfig }
   | { type: 'transform'; data: { operation: 'trim' | 'uppercase' | 'lowercase' } }
   | { type: 'delay'; data: { durationMs: number } }
   | { type: 'httpRequest'; data: HttpRequestConfig }
@@ -74,6 +81,7 @@ export type UpdateWorkflowInput = {
   description?: string | null;
   nodes?: WorkflowNode[];
   edges?: WorkflowEdge[];
+  disableSchedule?: true;
 };
 export type WorkflowQuery = { page?: number; limit?: number; search?: string; status?: WorkflowStatus };
 export type WorkflowList = {

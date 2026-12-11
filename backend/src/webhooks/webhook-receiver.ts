@@ -125,7 +125,7 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
   }
   // A sender disconnect does not abandon an already claimed execution.
   const executionId = await saveExecution(registration.userId, VerifiedWebhookEvent.executionInput(event),
-    { ...result, workflowId: workflow.id, workflowName: workflow.name },
+    { ...result, workflowId: workflow.id, workflowName: workflow.name, source: 'webhook' },
     async (tx, id) => {
       await tx.update(deliveries).set({ state: result.status, executionId: id }).where(eq(deliveries.id, claim));
     });

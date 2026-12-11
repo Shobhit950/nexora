@@ -3,6 +3,7 @@ import { conditionConfigSchema } from '../conditions/condition.schema';
 import type { WorkflowEdge } from '../db/workflow.types';
 import { validateMappingJson } from '../mapping/mapping-json';
 import { mappingConfigSchema, maxMappingConfigurationBytes, type MappingConfig } from '../mapping/mapping.schema';
+import { scheduleConfigSchema } from '../scheduling/schedule-config';
 import { httpRequestConfigSchema } from './http-request.schema';
 import { saveLeadConfigSchema } from './save-lead.schema';
 import { sendEmailConfigSchema } from './send-email.schema';
@@ -26,6 +27,7 @@ const mappingNodeSchema = z.strictObject({
 // Only allow specific non-secret settings. New node types need an explicit schema.
 const nodeSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...nodeFields, type: z.literal('manualTrigger'), data: z.strictObject({}) }),
+  z.strictObject({ ...nodeFields, type: z.literal('scheduleTrigger'), data: scheduleConfigSchema }),
   z.strictObject({
     ...nodeFields,
     type: z.literal('transform'),

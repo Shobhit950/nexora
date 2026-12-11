@@ -17,3 +17,9 @@ if (!Number.isSafeInteger(refreshTokenDays) || refreshTokenDays < 1 || refreshTo
 }
 
 export const refreshTokenLifetimeMs = refreshTokenDays * 24 * 60 * 60 * 1000;
+
+export const schedulerEnabled = (process.env.SCHEDULER_ENABLED ?? 'true') === 'true';
+export const schedulerPollMs = Number(process.env.SCHEDULER_POLL_MS ?? '15000');
+if (!Number.isInteger(schedulerPollMs) || schedulerPollMs < 1_000 || schedulerPollMs > 60_000) {
+  throw new Error('SCHEDULER_POLL_MS must be a whole number between 1000 and 60000.');
+}
