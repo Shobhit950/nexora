@@ -19,10 +19,11 @@ const durationNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits:
 export const runDuration = (ms: number) => ms >= 1000 ? durationNumber.format(ms / 1000) + ' s'
   : ms > 0 && ms < .01 ? '< 0.01 ms' : durationNumber.format(ms) + ' ms';
 
-const date = new Intl.DateTimeFormat(undefined, {
+export const runDateOptions = {
   year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
   fractionalSecondDigits: 3, timeZoneName: 'short',
-});
+} as const;
+const date = new Intl.DateTimeFormat(undefined, runDateOptions);
 export const runTime = (stamp: string) => date.format(new Date(stamp));
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 export const shortRunTime = (stamp: string) => time.format(new Date(stamp));

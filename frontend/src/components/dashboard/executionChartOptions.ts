@@ -11,11 +11,22 @@ export type SeriesVisibility = Record<ExecutionSeries, boolean>;
 export const plotBounds = { left: 44, right: 16, top: 12, bottom: 111 };
 export const navigatorBounds = { left: plotBounds.left, right: plotBounds.right, bottom: 12, height: 42 };
 
-const violet = '#a699ff';
-const cyan = '#76dfed';
-const coolRamp = new graphic.LinearGradient(0, 0, 1, 0, [
-  { offset: 0, color: violet }, { offset: 1, color: cyan },
-]);
+const chartColors = {
+  dark: {
+    axis: '#302941', label: '#a49bb7', grid: '#262135',
+    series: {}, successBar: '#9484f6', successArea: '#8e79fb', cyan: '#76dfed',
+    overview: '#9d87f1', overviewArea: '#8870d836',
+  },
+  light: {
+    axis: '#cdbfdd', label: '#62536f', grid: '#e1d8ec',
+    series: { successful: '#6232a2', failed: '#9c3155', cancelled: '#825022' },
+    successBar: '#7956b5', successArea: '#7956b5', cyan: '#176678',
+    overview: '#7956b5', overviewArea: '#7956b536',
+  },
+} satisfies Record<string, {
+  axis: string; label: string; grid: string; series: Partial<Record<ExecutionSeries, string>>;
+  successBar: string; successArea: string; cyan: string; overview: string; overviewArea: string;
+}>;
 
 export function executionAxisMaximum(buckets: readonly ExecutionBucket[], mode: ExecutionMode) {
   const peak = Math.max(0, ...buckets.map(({ successful, failed, cancelled }) =>
@@ -40,7 +51,9 @@ export type ExecutionCanvasProps = {
 
 export function buildExecutionChart({
   dataset, visible, mode, visibility, emphasis, maximum, reducedMotion, directManipulation,
-}: ExecutionCanvasProps): ChartOption {
+}: ExecutionCanvasProps, colorMode: keyof typeof chartColors = 'dark'): ChartOption {
+  const colors = chartColors[colorMode];
+  const seriesColors: Partial<Record<ExecutionSeries, string>> = colors.series;
   return {
     animation: !reducedMotion,
     animationDuration: 560,
@@ -56,10 +69,10 @@ export function buildExecutionChart({
       {
         gridIndex: 0, type: 'category', boundaryGap: true, silent: true,
         data: visible.map(({ start }) => String(start)),
-        axisLine: { lineStyle: { color: '#302941' } },
+        axisLine: { lineStyle: { color: colors.axis } },
         axisTick: { show: false },
         axisLabel: {
-          color: '#a49bb7', fontSize: 11, margin: 10, hideOverlap: true,
+          color: colors.label, fontSize: 11, margin: 10, hideOverlap: true,
           formatter: value => formatAxis(Number(value), dataset.resolution),
         },
       },
@@ -71,8 +84,8 @@ export function buildExecutionChart({
     yAxis: [
       {
         gridIndex: 0, type: 'value', silent: true, min: 0, max: maximum, interval: maximum <= 4 ? 1 : maximum / 4,
-        axisLabel: { color: '#a49bb7', fontSize: 11, margin: 9 },
-        splitLine: { lineStyle: { color: '#262135', type: [3, 5] } },
+        axisLabel: { color: colors.label, fontSize: 11, margin: 9 },
+        splitLine: { lineStyle: { color: colors.grid, type: [3, 5] } },
       },
       { gridIndex: 1, type: 'value', show: false, min: 0 },
     ],
@@ -80,7 +93,10 @@ export function buildExecutionChart({
       ...executionSeries.map(({ key, label, color }, index): LineSeriesOption | BarSeriesOption => {
         const opacity = visibility[key] ? (emphasis && emphasis !== key ? 0.28 : 1) : 0;
         const success = key === 'successful';
-        const stroke = success ? coolRamp : color;
+        const seriesColor = seriesColors[key] ?? color;
+        const stroke = success ? new graphic.LinearGradient(0, 0, 1, 0, [
+          { offset: 0, color: seriesColor }, { offset: 1, color: colors.cyan },
+        ]) : seriesColor;
         const data = visible.map(bucket => ({
           id: String(bucket.start),
           value: mode === 'bars' && !visibility[key] ? 0 : bucket[key],
@@ -90,7 +106,7 @@ export function buildExecutionChart({
           return {
             ...shared, type: 'bar', stack: 'executions', barMaxWidth: 34, barWidth: '64%',
             itemStyle: {
-              color: success ? '#9484f6' : color, opacity,
+              color: success ? colors.successBar : seriesColor, opacity,
               borderRadius: executionSeries.slice(index + 1).some(series => visibility[series.key]) ? 0 : [3, 3, 0, 0],
             },
           };
@@ -101,8 +117,8 @@ export function buildExecutionChart({
           areaStyle: {
             opacity,
             color: new graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: success ? '#8e79fb55' : color + '3e' },
-              { offset: 1, color: success ? '#8e79fb04' : color + '03' },
+              { offset: 0, color: success ? colors.successArea + '55' : seriesColor + '3e' },
+              { offset: 1, color: success ? colors.successArea + '04' : seriesColor + '03' },
             ]),
           },
         };
@@ -111,8 +127,8 @@ export function buildExecutionChart({
         id: 'overview', type: 'line', silent: true, smooth: 0.24, smoothMonotone: 'x', xAxisIndex: 1, yAxisIndex: 1,
         showSymbol: false, animation: false,
         data: dataset.buckets.map(bucket => bucket.successful + bucket.failed + bucket.cancelled),
-        lineStyle: { color: '#9d87f1', width: 1.25 },
-        areaStyle: { color: '#8870d836' },
+        lineStyle: { color: colors.overview, width: 1.25 },
+        areaStyle: { color: colors.overviewArea },
       },
     ],
   };

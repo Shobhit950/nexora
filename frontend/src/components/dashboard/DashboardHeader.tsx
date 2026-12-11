@@ -1,8 +1,7 @@
 import { ChevronDown, LogOut, Menu } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthProvider';
-import { authError, type User } from '../../auth/api';
+import type { User } from '../../auth/api';
+import { useSignOut } from '../../auth/useSignOut';
 import { DashboardAvatar } from './DashboardAvatar';
 
 type HeaderProps = {
@@ -12,13 +11,10 @@ type HeaderProps = {
 };
 
 export function DashboardHeader({ user, hasUnsavedChanges, onOpenNavigation }: HeaderProps) {
-  const { logout } = useAuth();
-  const navigate = useNavigate();
   const account = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const { signOut, busy, error } = useSignOut(hasUnsavedChanges);
 
   useEffect(() => {
     if (!open) return;
@@ -30,20 +26,6 @@ export function DashboardHeader({ user, hasUnsavedChanges, onOpenNavigation }: H
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [open]);
-
-  async function signOut() {
-    if (busy || (hasUnsavedChanges && !window.confirm('Sign out and discard your unsaved workflow changes?'))) return;
-    setBusy(true);
-    setError('');
-    try {
-      await logout();
-      navigate('/login', { replace: true });
-    } catch (error) {
-      setError(authError(error, 'Unable to sign out. Try again.').message);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <header className="dashboard-header">
