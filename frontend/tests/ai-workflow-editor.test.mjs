@@ -1,19 +1,12 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { AxiosError } from 'axios';
-import react from '@vitejs/plugin-react';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
-import { createServer } from 'vite';
+import { createViteTestServer } from './helpers/vite.mjs';
 
-const server = await createServer({
-  configFile: false,
-  plugins: [react()],
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await createViteTestServer();
 
 const { WorkflowEditorPage } = await server.ssrLoadModule('/src/pages/WorkflowEditorPage.tsx');
 const { api, login, logout } = await server.ssrLoadModule('/src/auth/api.ts');

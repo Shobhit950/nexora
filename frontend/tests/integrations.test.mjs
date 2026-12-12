@@ -1,21 +1,14 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
-import react from '@vitejs/plugin-react';
 import { AxiosError } from 'axios';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { createServer } from 'vite';
+import { createViteTestServer } from './helpers/vite.mjs';
 
-const server = await createServer({
-  configFile: false,
-  plugins: [react()],
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await createViteTestServer();
 
 const { appRoutes } = await server.ssrLoadModule('/src/routes/appRoutes.ts');
 const { AuthProvider } = await server.ssrLoadModule('/src/auth/AuthProvider.tsx');

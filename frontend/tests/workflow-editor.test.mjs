@@ -1,17 +1,10 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
-import react from '@vitejs/plugin-react';
+import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
-import { createServer } from 'vite';
+import { createViteTestServer } from './helpers/vite.mjs';
 
-const server = await createServer({
-  configFile: false,
-  plugins: [react()],
-  optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await createViteTestServer();
 
 const folder = '/src/components/workflow-editor/';
 const { createNode, describeInvalidWorkflowFields, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
