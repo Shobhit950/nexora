@@ -19,6 +19,8 @@ const { emailSettingsErrors } = await server.ssrLoadModule(folder + 'sendEmailDr
 const { graphHistoryReducer } = await server.ssrLoadModule(folder + 'useGraphHistory.ts');
 const { NodeInspector } = await server.ssrLoadModule(folder + 'WorkflowPanels.tsx');
 const { InspectorTabs } = await server.ssrLoadModule(folder + 'EditorDock.tsx');
+const { tallyReceiverUrl, tallySettingsError } = await server.ssrLoadModule(folder + 'tallyWebhookDraft.ts');
+const { api } = await server.ssrLoadModule('/src/auth/api.ts');
 
 const data = { recipientPath: 'contact.email', subject: 'Hi {{contact.name}}', text: 'Lead {{saveLead.id}}\nThanks!' };
 
@@ -138,8 +140,8 @@ test('grouped Send Email settings edits undo and redo together', () => {
 });
 
 async function mountInspector(t, graph) {
-  const { window } = new JSDOM('<main></main>');
-  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const { window } = new JSDOM('<main></main>', { url: 'http://localhost:5173' });
+  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
   Object.assign(globalThis, globals);
   const { createRoot } = await import('react-dom/client');
   const container = window.document.querySelector('main');
@@ -178,6 +180,67 @@ async function mountInspector(t, graph) {
 const emailLabels = ['Recipient mode', 'Recipient source path', 'Subject template', 'Plain-text body template'];
 const leadLabels = ['Name source path', 'Email source path', 'Budget source path'];
 const settingLabels = container => [...container.querySelectorAll('.editor-inspector .editor-field > label')].map(label => label.textContent);
+
+const tallyConfig = {
+  formId: 'TestForm',
+  mappings: {
+    name: { by: 'label', value: 'Full Name' }, email: { by: 'key', value: 'question_Email' },
+    budget: { by: 'label', value: 'Project Budget (INR)' },
+  },
+};
+
+test('Tally setup validates distinct exact selectors, signing secret, and public origin', () => {
+  const receiverPath = '/api/webhooks/receiver';
+  assert.equal(tallyReceiverUrl('https://demo.example.test', receiverPath), 'https://demo.example.test' + receiverPath);
+  for (const origin of ['http://demo.example.test', 'https://demo.example.test/api', 'https://secret@demo.example.test']) {
+    assert.equal(tallyReceiverUrl(origin, receiverPath), undefined);
+  }
+  assert.match(tallySettingsError(tallyConfig, '', false), /signing secret/);
+  assert.equal(tallySettingsError(tallyConfig, '', true), undefined);
+  assert.match(tallySettingsError({
+    ...tallyConfig, mappings: { ...tallyConfig.mappings, budget: tallyConfig.mappings.name },
+  }, '', true), /different Tally question/);
+});
+
+test('the webhook inspector loads Tally settings, locks provider and protects secret editing while enabled', async t => {
+  const trigger = createNode('webhookTrigger', { x: 0, y: 0 });
+  const registration = {
+    id: 'registration', provider: 'tally', tallyConfig, maxBodyBytes: 16384, enabled: true, keys: [],
+    receiverPath: '/api/webhooks/registration', eventType: 'tally.lead.submitted',
+    fields: { name: 'string', email: 'string', budget: 'number' },
+  };
+  const patches = [];
+  t.mock.property(api.defaults, 'adapter', async config => {
+    if (config.method === 'patch') {
+      const patch = JSON.parse(config.data);
+      patches.push(patch);
+      if (typeof patch.enabled === 'boolean') registration.enabled = patch.enabled;
+    }
+    const data = config.url.endsWith('/webhook-registrations') ? { items: [registration] } : registration;
+    return { data, status: 200, statusText: 'OK', headers: {}, config };
+  });
+  const { container, select, edit } = await mountInspector(t, { nodes: [trigger], edges: [] });
+  await select(trigger.id);
+  const button = text => [...container.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+  assert.equal(button('Tally Forms').disabled, true);
+  assert.equal(container.querySelector('input[type="password"]').value, '');
+  assert.equal(container.querySelector('input[type="password"]').disabled, true);
+  assert.equal(button('Save Tally settings').disabled, true);
+  assert.ok(!settingLabels(container).includes('Required data fields'));
+  await edit(container.querySelector('input[type="url"]'), 'https://demo.example.test');
+  assert.match(container.querySelector('.editor-webhook-url').textContent, /https:\/\/demo\.example\.test\/api\/webhooks\/registration/);
+  await act(async () => { button('Disable').click(); });
+  const password = container.querySelector('input[type="password"]');
+  assert.equal(password.disabled, false);
+  await edit(password, 'fixture-replacement-secret');
+  await act(async () => { button('Save Tally settings').click(); });
+  assert.equal(password.value, '');
+  await act(async () => { button('Enable').click(); });
+  assert.equal(button('Save Tally settings').disabled, true);
+  assert.deepEqual(patches, [
+    { enabled: false }, { tallyConfig, maxBodyBytes: 16384, signingSecret: 'fixture-replacement-secret' }, { enabled: true },
+  ]);
+});
 
 test('the mounted inspector shows one set of fields for the current selection', async t => {
   const warnings = [];

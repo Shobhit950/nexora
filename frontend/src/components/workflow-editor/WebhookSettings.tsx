@@ -1,10 +1,18 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, authError } from '../../auth/api';
-import { deleteWebhook, loadWebhook, registerWebhook, revokeWebhookKey, rotateWebhookKey, updateWebhook,
-  type Registration, type SigningSecret, type WebhookPolicy } from '../../services/webhookApi';
+import { deleteWebhook, loadWebhook, registerTallyWebhook, registerWebhook, revokeWebhookKey, rotateWebhookKey, updateWebhook,
+  type Registration, type SigningSecret, type TallyWebhookConfig, type WebhookPolicy, type WebhookProvider } from '../../services/webhookApi';
+import { Dropdown } from '../Dropdown';
 import { copyRunJson } from './executionPresentation';
+import { TallyWebhookFields } from './TallyWebhookFields';
+import { tallyReceiverUrl, tallySettingsError } from './tallyWebhookDraft';
 
 const types = new Set(['string', 'number', 'boolean', 'null']);
+const emptyTallyConfig: TallyWebhookConfig = {
+  formId: '', mappings: {
+    name: { by: 'key', value: '' }, email: { by: 'key', value: '' }, budget: { by: 'key', value: '' },
+  },
+};
 
 function Copy({ value, label }: { value: string; label: string }) {
   const [feedback, setFeedback] = useState('');
@@ -18,6 +26,10 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
   const id = useId();
   const [registration, setRegistration] = useState<Registration | null>();
   const [secret, setSecret] = useState<SigningSecret>();
+  const [selectedProvider, setSelectedProvider] = useState<WebhookProvider>('nexora');
+  const [tallyConfig, setTallyConfig] = useState(emptyTallyConfig);
+  const [publicOrigin, setPublicOrigin] = useState('');
+  const tallySecret = useRef<HTMLInputElement>(null);
   const [eventType, setEventType] = useState('demo.received');
   const [fields, setFields] = useState('{"message":"string"}');
   const [maxBodyBytes, setMaxBodyBytes] = useState('16384');
@@ -25,6 +37,8 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const provider = registration?.provider ?? selectedProvider;
+  const isTally = provider === 'tally';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,6 +46,8 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
       if (controller.signal.aborted) return;
       setRegistration(value);
       if (value) {
+        setSelectedProvider(value.provider ?? 'nexora');
+        if (value.tallyConfig) setTallyConfig(value.tallyConfig);
         setEventType(value.eventType);
         setFields(JSON.stringify(value.fields, null, 2));
         setMaxBodyBytes(String(value.maxBodyBytes));
@@ -54,18 +70,32 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
   }
 
   function savePolicy() {
+    const limit = Number(maxBodyBytes);
+    if (!Number.isInteger(limit) || limit < 32 || limit > 65536) {
+      setError('Enter a body limit from 32 to 65,536 bytes.');
+      return;
+    }
+    if (isTally) {
+      const replacement = tallySecret.current?.value ?? '';
+      const problem = tallySettingsError(tallyConfig, replacement, Boolean(registration));
+      if (problem) { setError(problem); return; }
+      if (tallySecret.current) tallySecret.current.value = '';
+      void change(() => registration
+        ? updateWebhook(registration.id, { tallyConfig, maxBodyBytes: limit, ...(replacement && { signingSecret: replacement }) })
+        : registerTallyWebhook(workflowId, limit, tallyConfig, replacement));
+      return;
+    }
     let parsed: unknown;
     try { parsed = JSON.parse(fields); }
     catch { setError('Enter the field schema as a JSON object.'); return; }
     const pairs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.entries(parsed) : null;
-    const limit = Number(maxBodyBytes);
     if (!pairs || pairs.length > 32 || pairs.some(([name, type]) =>
       !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) || /^(constructor|prototype)$/i.test(name) ||
       typeof type !== 'string' || !types.has(type))) {
       setError('Use up to 32 named fields of type string, number, boolean, or null.'); return;
     }
-    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(eventType) || !Number.isInteger(limit) || limit < 32 || limit > 65536) {
-      setError('Enter a valid event name and a body limit from 32 to 65,536 bytes.'); return;
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(eventType)) {
+      setError('Enter a valid event name.'); return;
     }
     const policy = { eventType, fields: Object.fromEntries(pairs), maxBodyBytes: limit } as WebhookPolicy;
     void change(async () => {
@@ -79,10 +109,26 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
       <button type="button" className="editor-button" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</button></div>
     : <p className="editor-panel-hint" role="status">Loading webhook settings…</p>;
 
-  const url = registration && new URL(registration.receiverPath, new URL(api.defaults.baseURL || '/', location.origin)).href;
+  const apiOrigin = new URL(api.defaults.baseURL || '/', location.origin).origin;
+  const url = registration && (isTally
+    ? tallyReceiverUrl(publicOrigin.trim() || apiOrigin, registration.receiverPath)
+    : new URL(registration.receiverPath, apiOrigin).href);
   return (
     <section className="editor-webhook" aria-label="Webhook registration">
       <strong>{registration ? registration.enabled ? 'Webhook enabled' : 'Webhook disabled' : 'Webhook unregistered'}</strong>
+      <Dropdown label="Webhook provider" value={provider} options={[
+        { value: 'nexora', label: 'Nexora Signed Webhook' }, { value: 'tally', label: 'Tally Forms' },
+      ]} disabled={busy || Boolean(registration)} onChange={value => { setSelectedProvider(value); setError(''); }} />
+      {registration && <p className="editor-panel-hint">To change provider, create a new registration after deleting this one.</p>}
+      {isTally && registration && <div className="editor-field">
+        <label htmlFor={id + '-public-origin'}>Public HTTPS origin</label>
+        <input id={id + '-public-origin'} type="url" value={publicOrigin} maxLength={256}
+          aria-invalid={Boolean(publicOrigin && !url)} onChange={event => setPublicOrigin(event.target.value)} />
+        <p className={publicOrigin && !url ? 'editor-field-error' : 'editor-panel-hint'}>
+          {publicOrigin && !url ? 'Enter an HTTPS origin without a path, query, or credentials.'
+            : 'Enter your restricted tunnel origin to build the URL for Tally.'}
+        </p>
+      </div>}
       {url && <div className="editor-webhook-url"><code>{url}</code><Copy value={url} label="URL" /></div>}
       {dirty && <p className="editor-panel-hint">Save your graph before registering or enabling the webhook.</p>}
       {secret && (
@@ -94,25 +140,36 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
             <button type="button" className="editor-button" onClick={() => setSecret(undefined)}>Dismiss secret</button></div>
         </div>
       )}
+      {isTally ? <TallyWebhookFields id={id} config={tallyConfig} onChange={setTallyConfig}
+        secretInput={tallySecret} registered={Boolean(registration)} disabled={busy || Boolean(registration?.enabled)} />
+        : <div className="editor-field">
+          <label htmlFor={id + '-type'}>Event type</label>
+          <input id={id + '-type'} value={eventType} onChange={event => setEventType(event.target.value)} maxLength={64} disabled={busy} />
+          <label htmlFor={id + '-fields'}>Required data fields</label>
+          <textarea id={id + '-fields'} value={fields} onChange={event => setFields(event.target.value)} rows={3} spellCheck={false} maxLength={4096} disabled={busy} />
+          <p className="editor-panel-hint">Use a JSON object of field names and scalar types. Every listed field is required. Additional fields are rejected.</p>
+        </div>}
       <div className="editor-field">
-        <label htmlFor={id + '-type'}>Event type</label>
-        <input id={id + '-type'} value={eventType} onChange={event => setEventType(event.target.value)} maxLength={64} disabled={busy} />
-        <label htmlFor={id + '-fields'}>Required data fields</label>
-        <textarea id={id + '-fields'} value={fields} onChange={event => setFields(event.target.value)} rows={3} spellCheck={false} maxLength={4096} disabled={busy} />
-        <p className="editor-panel-hint">Use a JSON object of field names and scalar types. Every listed field is required. Additional fields are rejected.</p>
         <label htmlFor={id + '-bytes'}>Maximum request bytes</label>
-        <input id={id + '-bytes'} type="number" min={32} max={65536} value={maxBodyBytes} onChange={event => setMaxBodyBytes(event.target.value)} disabled={busy} />
+        <input id={id + '-bytes'} type="number" min={32} max={65536} value={maxBodyBytes}
+          onChange={event => setMaxBodyBytes(event.target.value)} disabled={busy || (isTally && Boolean(registration?.enabled))} />
       </div>
       <div className="editor-webhook-actions">
-        <button type="button" className="editor-button" onClick={savePolicy} disabled={busy || (!registration && dirty)}>
-          {registration ? 'Save event policy' : 'Register webhook'}
+        <button type="button" className="editor-button" onClick={savePolicy}
+          disabled={busy || (!registration && dirty) || (isTally && Boolean(registration?.enabled))}>
+          {registration ? isTally ? 'Save Tally settings' : 'Save event policy' : 'Register webhook'}
         </button>
         {registration && <button type="button" className="editor-button" disabled={busy || (dirty && !registration.enabled)}
           onClick={() => void change(() => updateWebhook(registration.id, { enabled: !registration.enabled }))}>
           {registration.enabled ? 'Disable' : 'Enable'}
         </button>}
       </div>
-      {registration && <>
+      {isTally && <details className="editor-http-headers">
+        <summary>Set up Tally</summary>
+        <p className="editor-panel-hint">In your published Tally form, open Integrations → Webhooks. Paste the public receiver URL and set the same signing secret. Enable the registration in Nexora, then send a test submission.</p>
+        {registration?.enabled && <p className="editor-panel-hint">Disable the webhook before editing Tally mappings or replacing its secret.</p>}
+      </details>}
+      {registration && !isTally && <>
         <details className="editor-http-headers">
           <summary>Signing instructions</summary>
           <p className="editor-panel-hint">POST uncompressed JSON containing <code>type</code> and <code>data</code>. Send the exact bytes signed with Nexora HMAC-SHA256. Include the key ID, Unix timestamp, delivery ID, and signature in the four <code>X-Nexora-*</code> headers. See <code>docs/WEBHOOK_TRIGGER.md</code> for the signed format and local helper.</p>
@@ -134,12 +191,12 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
             }}>Revoke key</button>}
           </li>)}</ul>
         </details>
-        <button type="button" className="editor-button editor-button-danger" disabled={busy} onClick={() => {
-          if (window.confirm('Delete this webhook registration and revoke its keys? Execution history will be retained.')) {
-            void change(async () => { await deleteWebhook(registration.id); setSecret(undefined); });
-          }
-        }}>Delete registration</button>
       </>}
+      {registration && <button type="button" className="editor-button editor-button-danger" disabled={busy} onClick={() => {
+        if (window.confirm('Delete this webhook registration and revoke its keys? Execution history will be retained.')) {
+          void change(async () => { await deleteWebhook(registration.id); setSecret(undefined); setPublicOrigin(''); });
+        }
+      }}>Delete registration</button>}
       {error && <p className="editor-field-error" role="alert">{error}</p>}
     </section>
   );

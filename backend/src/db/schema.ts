@@ -81,6 +81,12 @@ export const leads = pgTable('leads', {
 ]);
 
 export type WebhookFields = Record<string, 'string' | 'number' | 'boolean' | 'null'>;
+export type TallyFieldSelector = { by: 'key' | 'label'; value: string };
+export type TallyWebhookConfig = {
+  formId: string;
+  mappings: Record<'name' | 'email' | 'budget', TallyFieldSelector>;
+};
+export const webhookProvider = pgEnum('webhook_provider', ['nexora', 'tally']);
 const webhookTime = (name: string) => timestamp(name, { withTimezone: true });
 
 export const webhookRegistrations = pgTable('webhook_registrations', {
@@ -88,6 +94,8 @@ export const webhookRegistrations = pgTable('webhook_registrations', {
   userId: uuid('user_id').notNull(),
   workflowId: uuid('workflow_id').notNull().unique(),
   enabled: boolean('enabled').default(false).notNull(),
+  provider: webhookProvider('provider').default('nexora').notNull(),
+  tallyConfig: jsonb('tally_config').$type<TallyWebhookConfig>(),
   eventType: varchar('event_type', { length: 64 }).notNull(),
   fields: jsonb('fields').$type<WebhookFields>().notNull(),
   maxBodyBytes: integer('max_body_bytes').notNull(),
@@ -99,6 +107,10 @@ export const webhookRegistrations = pgTable('webhook_registrations', {
   index('webhook_registrations_owner_idx').on(t.userId),
   check('webhook_body_limit_check', sql`${t.maxBodyBytes} between 32 and 65536`),
   check('webhook_fields_object_check', sql`jsonb_typeof(${t.fields}) = 'object'`),
+  check('webhook_provider_config_check', sql`
+    (${t.provider} = 'nexora' and ${t.tallyConfig} is null)
+    or (${t.provider} = 'tally' and ${t.tallyConfig} is not null and jsonb_typeof(${t.tallyConfig}) = 'object')
+  `),
 ]);
 
 export const webhookSigningKeys = pgTable('webhook_signing_keys', {

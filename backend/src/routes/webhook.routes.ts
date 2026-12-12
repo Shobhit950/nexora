@@ -60,6 +60,7 @@ const raw = express.raw({ limit: maxWebhookBodyBytes, inflate: false, type: () =
 let inFlight = 0;
 webhookReceiverRouter.post('/:id', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
+  res.locals.webhookStartedAt = performance.now();
   if (!allowWebhookSource(req.socket.remoteAddress ?? 'unknown')) {
     next(new RegistrationError(429, 'Webhook rate limit exceeded.'));
   } else {
@@ -81,21 +82,40 @@ webhookReceiverRouter.post('/:id', (req, res, next) => {
   const timestamp = header('x-nexora-timestamp');
   const deliveryId = header('x-nexora-delivery-id');
   const keyId = header('x-nexora-key-id');
+  const tallySignature = header('tally-signature');
   if (inFlight >= 32) throw new RegistrationError(429, 'Webhook rate limit exceeded.');
   inFlight++;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function startTallyDeadline() {
+    const remaining = 9_000 - (performance.now() - Number(res.locals.webhookStartedAt));
+    const controller = new AbortController();
+    function expire() {
+      controller.abort();
+      if (!res.destroyed && !res.headersSent) {
+        res.status(504).json({ error: 'Webhook processing exceeded its response deadline.' });
+      }
+    }
+    if (remaining <= 0) expire();
+    else timer = setTimeout(expire, remaining);
+    return controller.signal;
+  }
   try {
     const { httpStatus, ...result } = await receiveWebhook(id.data, {
       method: req.method,
       rawBody: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0),
       ...(contentType !== undefined && { contentType }),
       ...(contentEncoding !== undefined && { contentEncoding }),
+      ...(tallySignature !== undefined && { tallySignature }),
       signatureHeaders: {
         ...(signature !== undefined && { signature }), ...(timestamp !== undefined && { timestamp }),
         ...(deliveryId !== undefined && { deliveryId }), ...(keyId !== undefined && { keyId }),
       },
-    });
-    if (!res.destroyed) res.status(httpStatus).json(result);
+    }, startTallyDeadline);
+    if (!res.destroyed && !res.headersSent) res.status(httpStatus).json(result);
+  } catch (error) {
+    if (!res.headersSent) throw error;
   } finally {
+    clearTimeout(timer);
     inFlight--;
   }
 });

@@ -31,6 +31,13 @@ export type WebhookRequest = {
   contentEncoding?: string | readonly string[];
   rawBody: Buffer;
   signatureHeaders: WebhookSignatureHeaders;
+  tallySignature?: string | readonly string[];
+};
+
+export type AuthenticatedWebhook = {
+  payload: unknown;
+  deliveryId: string;
+  receivedAt: number;
 };
 
 export function validateWebhookRequest(request: WebhookRequest): void {
@@ -44,20 +51,27 @@ export function validateWebhookRequest(request: WebhookRequest): void {
   checkWebhookBodySize(rawBody);
 }
 
-/** Decode only after verification of the same raw body. */
-export function parseWebhookPayload(body: Buffer) {
+export function decodeWebhookJson(body: Buffer): unknown {
   checkWebhookBodySize(body);
-  let json: unknown;
   try {
-    json = JSON.parse(decoder.decode(body));
+    return JSON.parse(decoder.decode(body)) as unknown;
   } catch {
     throw new WebhookError('INVALID_BODY');
   }
+}
+
+function validatePayload(json: unknown) {
   const parsed = eventBodySchema.safeParse(json);
   if (!parsed.success || containsCredential(parsed.data)) throw new WebhookError('INVALID_EVENT');
   const serialized = JSON.stringify(parsed.data);
   if (webhookCredential.test(serialized) || webhookHeader.test(serialized)) throw new WebhookError('INVALID_EVENT');
   return parsed.data;
+}
+
+export function authenticateNexoraWebhook(request: WebhookRequest, options: WebhookVerificationOptions): AuthenticatedWebhook {
+  const { rawBody, signatureHeaders } = request;
+  const { deliveryId, receivedAt } = verifyWebhookSignature(rawBody, signatureHeaders, options);
+  return { payload: decodeWebhookJson(rawBody), deliveryId, receivedAt };
 }
 
 export class VerifiedWebhookEvent {
@@ -69,19 +83,28 @@ export class VerifiedWebhookEvent {
     request: WebhookRequest, options: WebhookVerificationOptions, deliveries: WebhookDeliveryStore,
     acceptsPayload?: (type: string, data: Readonly<JsonObject>) => boolean,
   ): Promise<VerifiedWebhookEvent> {
+    return this.acceptProvider(request, options.webhookId, deliveries,
+      request => authenticateNexoraWebhook(request, options), acceptsPayload);
+  }
+
+  static async acceptProvider(
+    request: WebhookRequest, webhookId: string, deliveries: WebhookDeliveryStore,
+    authenticate: (request: WebhookRequest) => AuthenticatedWebhook,
+    acceptsPayload?: (type: string, data: Readonly<JsonObject>) => boolean,
+    retentionSeconds = webhookDeliveryRetentionSeconds,
+  ): Promise<VerifiedWebhookEvent> {
     validateWebhookRequest(request);
-    const rawBody = Buffer.from(request.rawBody);
-    const { deliveryId, receivedAt } = verifyWebhookSignature(rawBody, request.signatureHeaders, options);
-    const { type, data } = parseWebhookPayload(rawBody);
+    const { deliveryId, receivedAt, payload } = authenticate({ ...request, rawBody: Buffer.from(request.rawBody) });
+    const { type, data } = validatePayload(payload);
     if (webhookCredential.test(deliveryId) || (acceptsPayload && !acceptsPayload(type, data))) throw new WebhookError('INVALID_EVENT');
 
     let claim;
     try {
       claim = await deliveries.claim({
-        webhookId: options.webhookId,
+        webhookId,
         deliveryId,
         nowSeconds: receivedAt,
-        expiresAt: receivedAt + webhookDeliveryRetentionSeconds,
+        expiresAt: receivedAt + retentionSeconds,
       });
     } catch {
       throw new WebhookError('DELIVERY_STORE_UNAVAILABLE');

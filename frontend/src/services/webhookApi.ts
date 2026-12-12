@@ -2,7 +2,14 @@ import { api } from '../auth/api';
 
 type FieldType = 'string' | 'number' | 'boolean' | 'null';
 export type WebhookPolicy = { eventType: string; fields: Record<string, FieldType>; maxBodyBytes: number };
-type Metadata = WebhookPolicy & { id: string; enabled: boolean; receiverPath: string; workflowId: string };
+export type WebhookProvider = 'nexora' | 'tally';
+export type TallyField = 'name' | 'email' | 'budget';
+export type TallyFieldSelector = { by: 'key' | 'label'; value: string };
+export type TallyWebhookConfig = { formId: string; mappings: Record<TallyField, TallyFieldSelector> };
+type Metadata = WebhookPolicy & {
+  id: string; enabled: boolean; receiverPath: string; workflowId: string;
+  provider: WebhookProvider; tallyConfig: TallyWebhookConfig | null;
+};
 export type Registration = Metadata & {
   keys: { id: string; activeFrom: string; verifyUntil: string | null; revokedAt: string | null }[];
 };
@@ -23,7 +30,13 @@ export async function registerWebhook(workflowId: string, policy: WebhookPolicy)
   return { keyId: result.data.keyId, signingSecret: result.data.signingSecret };
 }
 
-export async function updateWebhook(id: string, patch: Partial<WebhookPolicy & { enabled: boolean }>) {
+export async function registerTallyWebhook(workflowId: string, maxBodyBytes: number, tallyConfig: TallyWebhookConfig, signingSecret: string) {
+  await api.post<Metadata>(url, { workflowId, provider: 'tally', maxBodyBytes, tallyConfig, signingSecret }, authenticated);
+}
+
+export async function updateWebhook(id: string, patch: Partial<WebhookPolicy & {
+  enabled: boolean; tallyConfig: TallyWebhookConfig; signingSecret: string;
+}>) {
   await api.patch(url + '/' + id, patch, authenticated);
 }
 
