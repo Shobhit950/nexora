@@ -12,6 +12,6 @@
   line-height: 1.35;
   white-space: nowrap;
 }
-.execution-status-badge[data-status="success"] { color: #8be6be; }
-.execution-status-badge[data-status="failed"] { color: #ff9eb2; }
-.execution-status-badge[data-status="cancelled"] { color: #f1c87a; }
+.execution-status-badge[data-status="success"] { color: light-dark(var(--light-green), #8be6be); }
+.execution-status-badge[data-status="failed"] { color: light-dark(var(--light-rose), #ff9eb2); }
+.execution-status-badge[data-status="cancelled"] { color: light-dark(var(--light-amber), #f1c87a); }

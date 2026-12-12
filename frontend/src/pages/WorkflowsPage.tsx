@@ -8,12 +8,13 @@ import { moveSpotlight } from '../components/dashboard/spotlight';
 import { WorkflowActions } from '../components/dashboard/WorkflowActions';
 import { WorkflowDialog, type WorkflowDialogMode } from '../components/dashboard/WorkflowDialog';
 import { WorkflowStatusBadge } from '../components/dashboard/WorkflowStatusBadge';
+import { usePreferredDateFormat } from '../preferences/preferences';
 import { listWorkflows, type WorkflowList, type WorkflowStatus } from '../services/workflowApi';
 import './workflows.css';
 
 const pageSize = 10;
 const toastDuration = 4500;
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const dateOptions = { dateStyle: 'medium', timeStyle: 'short' } as const;
 const layoutSpring = { type: 'spring' as const, stiffness: 345, damping: 34 };
 const views = [{ id: 'grid', label: 'Grid view', icon: Grid2X2 }, { id: 'list', label: 'List view', icon: List }] as const;
 
@@ -40,6 +41,7 @@ function EmptyWorkflowVisual() {
 }
 
 export function WorkflowsPage() {
+  const dateFormat = usePreferredDateFormat(dateOptions);
   const [urlParams, setUrlParams] = useSearchParams();
   const [searchInput, setSearchInput] = useState('');
   const [{ search, status, page }, setFilters] = useState<Filters>({ search: '', status: '', page: 1 });

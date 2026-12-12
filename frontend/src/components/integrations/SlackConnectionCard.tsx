@@ -2,14 +2,13 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { authError } from '../../auth/api';
 import type { IntegrationDefinition } from '../../integrations/catalog';
 import { disconnectSlack, getSlackStatus, saveSlackConnection, sendSlackTest, type SlackStatus } from '../../services/slackApi';
+import { useSlackStatus } from '../../services/useSlackStatus';
 import { IntegrationCard } from './IntegrationCard';
 
 const disconnected: SlackStatus = { state: 'not-configured', verifiedAt: null };
 
 export function SlackConnectionCard({ integration }: { integration: IntegrationDefinition }) {
-  const [status, setStatus] = useState<SlackStatus>();
-  const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
+  const { status, setStatus, loading, loadFailed, refresh } = useSlackStatus();
   const [mode, setMode] = useState<'edit' | 'disconnect'>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>();
@@ -17,16 +16,6 @@ export function SlackConnectionCard({ integration }: { integration: IntegrationD
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const configured = status !== undefined && status.state !== 'not-configured';
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void getSlackStatus(controller.signal).then(value => {
-      if (!controller.signal.aborted) setStatus(value);
-    }).catch(() => {
-      if (!controller.signal.aborted) setFeedback({ error: true, text: 'Unable to read Slack connection status.' });
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [retry]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -90,10 +79,10 @@ export function SlackConnectionCard({ integration }: { integration: IntegrationD
         </>}
       </> : <button className="integrations-workflows-link" type="button" onClick={() => {
         setFeedback(undefined);
-        setLoading(true);
-        setRetry(value => value + 1);
+        refresh();
       }}>Retry status</button>}
     </div>
+    {loadFailed && <p role="alert" className="integration-feedback" data-error="true">Unable to read Slack connection status.</p>}
     {status?.verifiedAt && <p className="integration-feedback">Last successful test <time dateTime={status.verifiedAt}>{new Date(status.verifiedAt).toLocaleString()}</time></p>}
     {!mode && message}
     {mode && <dialog ref={dialog} className="integration-slack-dialog" aria-labelledby={id + '-title'}

@@ -12,6 +12,7 @@ const WorkflowEditorPage = lazy(() => import('../pages/WorkflowEditorPage').then
 const ExecutionsPage = lazy(() => import('../pages/ExecutionsPage').then(module => ({ default: module.ExecutionsPage })));
 const ExecutionDetailsPage = lazy(() => import('../pages/ExecutionDetailsPage').then(module => ({ default: module.ExecutionDetailsPage })));
 const IntegrationsPage = lazy(() => import('../pages/IntegrationsPage').then(module => ({ default: module.IntegrationsPage })));
+const SettingsPage = lazy(() => import('../pages/SettingsPage').then(module => ({ default: module.SettingsPage })));
 const LandingPage = lazy(() => import('../pages/LandingPage').then(module => ({ default: module.LandingPage })));
 
 export const appRoutes = [
@@ -35,6 +36,7 @@ export const appRoutes = [
         { path: '/dashboard/executions', Component: ExecutionsPage },
         { path: '/dashboard/executions/:id', Component: ExecutionDetailsPage },
         { path: '/dashboard/integrations', Component: IntegrationsPage },
+        { path: '/dashboard/settings', Component: SettingsPage },
       ],
     }],
   },

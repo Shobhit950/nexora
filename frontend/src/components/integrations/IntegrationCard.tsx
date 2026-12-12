@@ -13,20 +13,25 @@ const icons = {
   resend: { brand: Send, capability: MailCheck },
 };
 
+export function IntegrationBrand({ provider }: { provider: IntegrationDefinition['id'] }) {
+  const BrandIcon = icons[provider].brand;
+  return <span className="integration-brand" aria-hidden="true"><BrandIcon /></span>;
+}
+
 export function IntegrationCard({ integration, status, children }: {
   integration: IntegrationDefinition;
   status: IntegrationStatus;
   children?: ReactNode;
 }) {
   const titleId = useId();
-  const { brand: BrandIcon, capability: CapabilityIcon } = icons[integration.id];
+  const CapabilityIcon = icons[integration.id].capability;
   const { availability, title, instructions } = integration.guidance;
 
   return (
     <article className="integration-card dashboard-surface" data-provider={integration.id} aria-labelledby={titleId}>
       <div className="integration-card-body">
         <div className="integration-card-top">
-          <span className="integration-brand" aria-hidden="true"><BrandIcon /></span>
+          <IntegrationBrand provider={integration.id} />
           <IntegrationStatusBadge status={status} />
         </div>
         <div>
