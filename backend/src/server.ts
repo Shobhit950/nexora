@@ -16,7 +16,12 @@ const scheduler = createScheduler({
   onError(stage) { console.error(`Schedule ${stage} failed.`); },
 });
 
-const server = app.listen(port, () => {
+const server = app.listen(port, error => {
+  if (error) {
+    console.error(`Nexora backend could not listen on port ${port}: ${error.message}`);
+    process.exitCode = 1;
+    return;
+  }
   console.log(`Nexora backend listening on port ${port}`);
   if (schedulerEnabled) scheduler.start();
 });
