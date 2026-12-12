@@ -1,16 +1,17 @@
 import { CircleAlert, History, Workflow } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { usePreferredDateFormat } from '../../preferences/preferences';
 import type { ExecutionListItem } from '../../services/executionHistoryApi';
 import type { WorkflowSummary } from '../../services/workflowApi';
 import { ExecutionStatusBadge } from './ExecutionStatusBadge';
 import { WorkflowStatusBadge } from './WorkflowStatusBadge';
 
-const activityDate = new Intl.DateTimeFormat(undefined, {
+const activityOptions = {
   month: 'short',
   day: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
-});
+} as const;
 
 export function WorkflowPreview({ workflows, loading, error, onRetry }: {
   workflows: readonly WorkflowSummary[];
@@ -18,6 +19,7 @@ export function WorkflowPreview({ workflows, loading, error, onRetry }: {
   error: boolean;
   onRetry: () => void;
 }) {
+  const activityDate = usePreferredDateFormat(activityOptions);
   return (
     <section className="dashboard-surface dashboard-activity" aria-labelledby="recent-workflows-title">
       <div className="dashboard-section-heading">
@@ -67,6 +69,7 @@ export function ExecutionPreview({ executions, loading, error, onRetry }: {
   error: boolean;
   onRetry: () => void;
 }) {
+  const activityDate = usePreferredDateFormat(activityOptions);
   return (
     <section className="dashboard-surface dashboard-activity" aria-labelledby="recent-executions-title">
       <div className="dashboard-section-heading">

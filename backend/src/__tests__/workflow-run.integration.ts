@@ -11,6 +11,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { and, eq, inArray } from 'drizzle-orm';
 import app from '../app';
 import { db } from '../config/db';
+import { frontendOrigin, isProduction } from '../config/env';
 import * as historyMapper from '../db/execution-history.mapper';
 import type { ExecutionAnalyticsResponse, ExecutionDetailsResponse, ExecutionHistoryListResponse } from '../db/execution-history.types';
 import { executions, leads, users, workflows } from '../db/schema';
@@ -47,6 +48,31 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
   const api = (path: string, init?: RequestInit) => fetch(`${server.url}/api${path}`, init);
   assert.equal((await api('/db-health')).status, 200, 'Integration tests require the local migrated PostgreSQL database');
 
+  await t.test('enforces the browser auth origin and bounds credential request bodies', async () => {
+    const untrusted = 'https://untrusted.example.test';
+    for (const action of ['signup', 'login', 'refresh', 'logout']) {
+      const blocked = await api('/auth/' + action, { method: 'POST', headers: { Origin: untrusted } });
+      assert.equal(blocked.status, 403);
+      assert.equal(blocked.headers.get('access-control-allow-origin'), null);
+      assert.equal(blocked.headers.get('cache-control'), 'no-store');
+    }
+    if (frontendOrigin) {
+      const allowed = await api('/auth/login', {
+        method: 'OPTIONS', headers: { Origin: frontendOrigin, 'Access-Control-Request-Method': 'POST' },
+      });
+      assert.equal(allowed.status, 204);
+      assert.equal(allowed.headers.get('access-control-allow-origin'), frontendOrigin);
+      assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true');
+    }
+    const invalid = await api('/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{invalid-auth-fixture',
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: 'Invalid authentication request' });
+    const oversized = await api('/auth/login', { method: 'POST', ...json({ oversized: 'x'.repeat(16_384) }) });
+    assert.equal(oversized.status, 413);
+  });
+
   async function createUser(email: string) {
     const credentials = { email, password: randomUUID() };
     const signup = await api('/auth/signup', { method: 'POST', ...json({ ...credentials, name: 'Execution API test' }) });
@@ -56,6 +82,11 @@ test('persists owner-scoped execution history in PostgreSQL alongside workflow C
 
     const login = await api('/auth/login', { method: 'POST', ...json(credentials) });
     assert.equal(login.status, 200);
+    const sessionCookie = login.headers.getSetCookie()[0] ?? '';
+    assert.match(sessionCookie, /; Path=\/api\/auth;/i);
+    assert.match(sessionCookie, /; HttpOnly(?:;|$)/i);
+    assert.match(sessionCookie, /; SameSite=Lax(?:;|$)/i);
+    assert.equal(/; Secure(?:;|$)/i.test(sessionCookie), isProduction);
     const session = await login.json() as { id: string; accessToken: string };
     assert.equal(session.id, user.id);
     assert.ok(session.accessToken);

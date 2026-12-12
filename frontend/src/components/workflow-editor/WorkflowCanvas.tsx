@@ -6,6 +6,7 @@ import '@xyflow/react/dist/style.css';
 import { Focus, Map, Plus, Workflow as WorkflowIcon } from 'lucide-react';
 import { useReducedMotion } from 'motion/react';
 import { useContext, useEffect, useId, useRef, useState, type DragEvent, type RefObject } from 'react';
+import { useColorMode } from '../../preferences/preferences';
 import { CanvasExecutionContext } from './executionPresentation';
 import {
   connectionError, GRID_SPACING, isNodeKind, MAX_COORDINATE, MAX_NODES, NODE_DRAG_TYPE, nodeCatalog, type EditorEdge, type EditorGraph, type EditorNode, type NodeKind,
@@ -13,12 +14,17 @@ import {
 import { WorkflowNodeCard } from './WorkflowNodes';
 
 const nodeTypes = {
-  manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
+  manualTrigger: WorkflowNodeCard, webhookTrigger: WorkflowNodeCard, scheduleTrigger: WorkflowNodeCard, transform: WorkflowNodeCard,
   delay: WorkflowNodeCard, httpRequest: WorkflowNodeCard, mapping: WorkflowNodeCard, condition: WorkflowNodeCard,
   saveLead: WorkflowNodeCard,
   sendEmail: WorkflowNodeCard,
+  sendSlack: WorkflowNodeCard,
 };
-const edgeOptions = { markerEnd: { type: MarkerType.ArrowClosed, width: 17, height: 17, color: '#a984df' } };
+const arrow = { type: MarkerType.ArrowClosed, width: 17, height: 17 } as const;
+const canvasColors = {
+  light: { edgeOptions: { markerEnd: { ...arrow, color: '#7d5bab' } }, grid: '#c6b4d9', snapGrid: '#a486bf' },
+  dark: { edgeOptions: { markerEnd: { ...arrow, color: '#a984df' } }, grid: '#554372', snapGrid: '#6a508b' },
+};
 const extent: [[number, number], [number, number]] = [[-MAX_COORDINATE, -MAX_COORDINATE], [MAX_COORDINATE, MAX_COORDINATE]];
 const fitPadding = { top: 64, right: 40, bottom: 54, left: 40 };
 const fitOptions = {
@@ -41,6 +47,8 @@ type CanvasProps = {
 
 export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigger, onAdd, onNodesChange, onEdgesChange, onConnect, isValidConnection }: CanvasProps) {
   const instructions = useId();
+  const colorMode = useColorMode();
+  const { edgeOptions, grid, snapGrid } = canvasColors[colorMode];
   const [connectionFeedback, setConnectionFeedback] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
   const flow = useReactFlow<EditorNode, EditorEdge>();
@@ -142,14 +150,17 @@ export function WorkflowCanvas({ canvasRef, graph, snap, fitRequest, onAddTrigge
         onNodeClick={(_, node) => { if (execution?.statuses.has(node.id)) execution.inspect(node.id); }}
         nodeExtent={extent} defaultEdgeOptions={edgeOptions}
         style={{ position: 'absolute', inset: 0 }}
-        forceColorMode="dark" minZoom={fitOptions.minZoom} maxZoom={2} fitView fitViewOptions={fitOptions}
+        forceColorMode={colorMode} minZoom={fitOptions.minZoom} maxZoom={2} fitView fitViewOptions={fitOptions}
         edgesReconnectable={false} zoomOnScroll={false} snapToGrid={snap} snapGrid={[GRID_SPACING, GRID_SPACING]}
         deleteKeyCode={null} connectionRadius={23}
         aria-label="Workflow graph"
       >
-        <Background variant={BackgroundVariant.Dots} color={snap ? "#6a508b" : "#554372"} gap={GRID_SPACING} size={1.15} />
+        <Background variant={BackgroundVariant.Dots} color={snap ? snapGrid : grid} gap={GRID_SPACING} size={1.15} />
         <Controls showInteractive={false} showFitView={false} aria-label="Canvas controls" />
-        {mapOpen && <MiniMap<EditorNode> pannable zoomable ariaLabel="Workflow overview map" nodeColor={node => nodeCatalog[node.type].color} />}
+        {mapOpen && <MiniMap<EditorNode> pannable zoomable ariaLabel="Workflow overview map"
+          nodeColor={node => nodeCatalog[node.type].color}
+          nodeStrokeColor={colorMode === 'light' ? '#775a9a' : undefined}
+          nodeStrokeWidth={colorMode === 'light' ? 2 : undefined} />}
       </ReactFlow>
       <div className="editor-canvas-tools">
         <button type="button" className="editor-button" disabled={!graph.nodes.length}

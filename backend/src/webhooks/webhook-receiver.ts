@@ -1,14 +1,17 @@
-import { and, eq, lte } from 'drizzle-orm';
+import { and, eq, isNull, lte, or } from 'drizzle-orm';
 import { db } from '../config/db';
 import { webhookDeliveries as deliveries, webhookRegistrations as registrations, webhookSigningKeys as keys } from '../db/schema';
 import { executeWebhookWorkflow } from '../engine/execution-engine';
 import { saveExecution } from '../services/execution-history.service';
 import { workflowEmailSender } from '../services/email.service';
 import { workflowLeadWriter } from '../services/lead.service';
+import { workflowSlackSender } from '../services/slack.service';
 import { getWorkflow } from '../services/workflow.service';
+import { authenticateTallyWebhook, tallyDeliveryRetentionSeconds } from './tally-webhook';
+import { webhookDeliveryRetentionSeconds } from './webhook-delivery-store';
 import { decryptWebhookSecret, webhookEncryptionKey } from './webhook-encryption';
 import { WebhookError } from './webhook-error';
-import { validateWebhookRequest, VerifiedWebhookEvent, type WebhookRequest } from './webhook-event';
+import { authenticateNexoraWebhook, validateWebhookRequest, VerifiedWebhookEvent, type WebhookRequest } from './webhook-event';
 import { RegistrationError } from './webhook-registration';
 
 const unauthorized = () => new RegistrationError(401, 'Webhook authentication failed.');
@@ -34,7 +37,33 @@ const authenticationErrors = new Set([
   'INVALID_TIMESTAMP', 'EXPIRED_TIMESTAMP', 'FUTURE_TIMESTAMP', 'INVALID_DELIVERY_ID', 'INVALID_KEY',
 ]);
 
-export async function receiveWebhook(webhookId: string, request: WebhookRequest) {
+const keyIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+type Registration = typeof registrations.$inferSelect;
+type SigningKey = typeof keys.$inferSelect;
+const providers = {
+  nexora: {
+    retentionSeconds: webhookDeliveryRetentionSeconds,
+    authenticate(request: WebhookRequest, registration: Registration, key: SigningKey, secretToken: string) {
+      return authenticateNexoraWebhook(request, {
+        webhookId: registration.id,
+        key: {
+          id: key.id, secretToken, activeFrom: Math.floor(key.activeFrom.getTime() / 1000),
+          ...(key.verifyUntil && { verifyUntil: Math.floor(key.verifyUntil.getTime() / 1000) }),
+          ...(key.revokedAt && { revokedAt: Math.floor(key.revokedAt.getTime() / 1000) }),
+        },
+      });
+    },
+  },
+  tally: {
+    retentionSeconds: tallyDeliveryRetentionSeconds,
+    authenticate(request: WebhookRequest, registration: Registration, key: SigningKey, secretToken: string) {
+      if (!registration.tallyConfig || key.activeFrom.getTime() > Date.now()) throw new WebhookError('INVALID_KEY');
+      return authenticateTallyWebhook(request, registration.tallyConfig, secretToken);
+    },
+  },
+} satisfies Record<Registration['provider'], unknown>;
+
+export async function receiveWebhook(webhookId: string, request: WebhookRequest, startTallyDeadline?: () => AbortSignal) {
   // Media and size checks have the same outcome for every registration ID.
   try { validateWebhookRequest(request); }
   catch (error) {
@@ -45,31 +74,33 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
   }
   const master = webhookEncryptionKey();
   if (!master) throw retryLater();
-  const { keyId, deliveryId, signature, timestamp } = request.signatureHeaders;
-  if (typeof keyId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(keyId)
-      || typeof deliveryId !== 'string' || typeof signature !== 'string' || typeof timestamp !== 'string') throw unauthorized();
+  const { keyId } = request.signatureHeaders;
+  const nexoraKey = typeof keyId === 'string' && keyIdPattern.test(keyId)
+    ? and(eq(registrations.provider, 'nexora'), eq(keys.id, keyId)) : undefined;
+  const tallyKey = and(eq(registrations.provider, 'tally'), isNull(keys.verifyUntil), isNull(keys.revokedAt));
   const [match] = await db.select({ registration: registrations, key: keys }).from(registrations)
-    .innerJoin(keys, and(eq(keys.webhookId, registrations.id), eq(keys.id, keyId)))
+    .innerJoin(keys, and(eq(keys.webhookId, registrations.id), or(nexoraKey, tallyKey)))
     .where(and(eq(registrations.id, webhookId), eq(registrations.enabled, true)));
   if (!match) throw unauthorized();
   const { registration, key } = match;
+  const adapter = providers[registration.provider];
+  const signal = registration.provider === 'tally' ? startTallyDeadline?.() : undefined;
+  const timeout = () => new RegistrationError(504, 'Webhook processing exceeded its response deadline.');
+  if (signal?.aborted) throw timeout();
   let secretToken;
-  try { secretToken = decryptWebhookSecret(key.encryptedSecret, master, webhookId, keyId); }
+  try { secretToken = decryptWebhookSecret(key.encryptedSecret, master, webhookId, key.id); }
   catch { throw unauthorized(); }
 
   let claimedId: string | undefined;
   let denial: RegistrationError | undefined;
   let event: VerifiedWebhookEvent;
   try {
-    event = await VerifiedWebhookEvent.accept(request, {
-      webhookId,
-      key: {
-        id: keyId, secretToken, activeFrom: Math.floor(key.activeFrom.getTime() / 1000),
-        ...(key.verifyUntil && { verifyUntil: Math.floor(key.verifyUntil.getTime() / 1000) }),
-        ...(key.revokedAt && { revokedAt: Math.floor(key.revokedAt.getTime() / 1000) }),
-      },
-    }, {
+    event = await VerifiedWebhookEvent.acceptProvider(request, webhookId, {
       async claim({ deliveryId, nowSeconds, expiresAt }) {
+        if (signal?.aborted) {
+          denial = timeout();
+          throw denial;
+        }
         if (!allowRegistration(webhookId)) {
           denial = new RegistrationError(429, 'Webhook rate limit exceeded.');
           throw denial;
@@ -77,10 +108,14 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
         return db.transaction(async tx => {
           // Serialize claims with changes to the registration or its signing keys.
           const [current] = await tx.select().from(registrations).where(eq(registrations.id, webhookId)).for('share');
-          const [signingKey] = await tx.select().from(keys).where(and(eq(keys.id, keyId), eq(keys.webhookId, webhookId)));
+          const [signingKey] = await tx.select().from(keys).where(and(eq(keys.id, key.id), eq(keys.webhookId, webhookId)));
           if (!current?.enabled || current.revision !== registration.revision || !signingKey || signingKey.revokedAt
               || (signingKey.verifyUntil && signingKey.verifyUntil.getTime() <= Date.now())) {
             denial = unauthorized();
+            throw denial;
+          }
+          if (signal?.aborted) {
+            denial = timeout();
             throw denial;
           }
           const identity = and(eq(deliveries.webhookId, webhookId), eq(deliveries.deliveryId, deliveryId));
@@ -93,10 +128,11 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
           return claim ? 'claimed' : 'duplicate';
         });
       },
-    }, (type, data) => request.rawBody.length <= registration.maxBodyBytes && type === registration.eventType &&
+    }, request => adapter.authenticate(request, registration, key, secretToken),
+    (type, data) => request.rawBody.length <= registration.maxBodyBytes && type === registration.eventType &&
       Object.entries(data).every(([field, value]) => Object.hasOwn(registration.fields, field) &&
         registration.fields[field] === (value === null ? 'null' : typeof value)) &&
-      Object.keys(data).length === Object.keys(registration.fields).length);
+      Object.keys(data).length === Object.keys(registration.fields).length, adapter.retentionSeconds);
   } catch (error) {
     if (denial) throw denial;
     if (error instanceof WebhookError) {
@@ -112,10 +148,11 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
   const claim = claimedId;
   const workflow = await getWorkflow(registration.userId, registration.workflowId);
   const result = workflow && await executeWebhookWorkflow(
-    workflow, event, undefined, workflowLeadWriter(workflow),
+    workflow, event, signal, workflowLeadWriter(workflow),
     workflowEmailSender({
       ownerId: workflow.userId, workflowId: workflow.id, executionId: claim, trigger: 'webhook',
     }),
+    workflowSlackSender(workflow.userId),
   );
   if (!workflow || !result || (result.status === 'failed' && result.error.code === 'INVALID_GRAPH')) {
     await db.update(deliveries).set({ state: 'rejected' }).where(eq(deliveries.id, claim));
@@ -123,7 +160,7 @@ export async function receiveWebhook(webhookId: string, request: WebhookRequest)
   }
   // A sender disconnect does not abandon an already claimed execution.
   const executionId = await saveExecution(registration.userId, VerifiedWebhookEvent.executionInput(event),
-    { ...result, workflowId: workflow.id, workflowName: workflow.name },
+    { ...result, workflowId: workflow.id, workflowName: workflow.name, source: 'webhook' },
     async (tx, id) => {
       await tx.update(deliveries).set({ state: result.status, executionId: id }).where(eq(deliveries.id, claim));
     });

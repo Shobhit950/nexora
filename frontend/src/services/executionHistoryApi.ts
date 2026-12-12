@@ -3,6 +3,8 @@ import type { WorkflowNode } from './workflowApi';
 import type { RunStatus } from './workflowExecution';
 
 export type ExecutionStatus = RunStatus;
+export type ExecutionSource = 'manual' | 'webhook' | 'schedule';
+export const executionSourceLabel: Record<ExecutionSource, string> = { manual: 'Manual', webhook: 'Webhook', schedule: 'Scheduled' };
 export type ExecutionPeriod = '24h' | '7d' | '30d' | '90d';
 
 type ExecutionTiming = { startedAt: string; finishedAt: string; durationMs: number };
@@ -13,6 +15,7 @@ type HistoricalResult = { input: HistoricalPayload; output: HistoricalPayload | 
 export type ExecutionListItem = ExecutionOutcome & {
   workflowId: string | null;
   workflowNameSnapshot: string;
+  source: ExecutionSource;
   createdAt: string;
 };
 export type ExecutionStep = ExecutionOutcome & HistoricalResult & {

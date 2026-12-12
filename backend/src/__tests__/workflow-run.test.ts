@@ -15,6 +15,7 @@ const { signAccessToken } = require('../services/access-token.service') as typeo
 const workflowService = require('../services/workflow.service') as typeof import('../services/workflow.service');
 const historyService = require('../services/execution-history.service') as typeof import('../services/execution-history.service');
 const analyticsService = require('../services/execution-analytics.service') as typeof import('../services/execution-analytics.service');
+const schedules = require('../scheduling/schedule.service') as typeof import('../scheduling/schedule.service');
 
 const ownerId = randomUUID();
 const otherId = randomUUID();
@@ -41,6 +42,34 @@ function mockWorkflowRun(t: TestContext, workflow = draft) {
 function run(workflowId: string, init: RequestInit) {
   return fetch(`${server.url}/api/workflows/${workflowId}/run`, { method: 'POST', ...init });
 }
+
+test('schedule endpoints authenticate before using owner-scoped services and reject request ownership fields', async t => {
+  const status = {
+    scheduleId: null, state: 'disabled' as const, enabled: false, activationEnabled: false, reason: null,
+    timezone: 'UTC', nextRunAt: null, lastRunAt: null, workflowStatus: 'draft' as const,
+  };
+  const read = t.mock.method(schedules, 'getWorkflowSchedule', async (user: string) => user === ownerId ? status : undefined);
+  const write = t.mock.method(schedules, 'setWorkflowSchedule', async (user: string) => user === ownerId ? status : undefined);
+  const path = `${server.url}/api/workflows/${id}/schedule`;
+  const request = (token?: string, body?: unknown) => body === undefined
+    ? fetch(path, token ? { headers: { Authorization: 'Bearer ' + token } } : {})
+    : fetch(path, { method: 'PUT', ...json(body, token) });
+  assert.equal((await request()).status, 401);
+  assert.equal((await request(undefined, { enabled: false })).status, 401);
+  assert.equal((await request(ownerToken, { enabled: false, userId: otherId })).status, 400);
+  assert.equal((await request(ownerToken, { enabled: true })).status, 400);
+  const otherToken = signAccessToken(otherId);
+  assert.equal((await request(otherToken)).status, 404);
+  assert.equal((await request(otherToken, { enabled: false })).status, 404);
+  const own = await request(ownerToken);
+  assert.equal(own.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await own.json(), status);
+  assert.equal((await request(ownerToken, { enabled: true, workflowVersion: now.toISOString() })).status, 200);
+  assert.deepEqual(read.mock.calls.map(call => call.arguments), [[otherId, id], [ownerId, id]]);
+  assert.deepEqual(write.mock.calls.map(call => call.arguments), [
+    [otherId, id, { enabled: false }], [ownerId, id, { enabled: true, workflowVersion: now.toISOString() }],
+  ]);
+});
 
 test('runs a saved draft in edge order and returns the transform and delay results', async t => {
   const { lookup, save } = mockWorkflowRun(t);

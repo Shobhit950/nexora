@@ -18,6 +18,18 @@ export const users = pgTable('users', {
   uniqueIndex('users_email_unique').on(sql`lower(${table.email})`),
 ]);
 
+export type SlackConnectionState = 'configured' | 'verified' | 'needs-attention';
+
+export const slackConnections = pgTable('slack_connections', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  encryptedUrl: text('encrypted_url').notNull(),
+  state: varchar('state', { length: 20 }).$type<SlackConnectionState>().default('configured').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+}, table => [
+  check('slack_connection_state_valid', sql`(${table.state} = 'configured' and ${table.verifiedAt} is null)
+    or (${table.state} = 'verified' and ${table.verifiedAt} is not null) or ${table.state} = 'needs-attention'`),
+]);
+
 export const sessions = pgTable('sessions', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
@@ -69,6 +81,12 @@ export const leads = pgTable('leads', {
 ]);
 
 export type WebhookFields = Record<string, 'string' | 'number' | 'boolean' | 'null'>;
+export type TallyFieldSelector = { by: 'key' | 'label'; value: string };
+export type TallyWebhookConfig = {
+  formId: string;
+  mappings: Record<'name' | 'email' | 'budget', TallyFieldSelector>;
+};
+export const webhookProvider = pgEnum('webhook_provider', ['nexora', 'tally']);
 const webhookTime = (name: string) => timestamp(name, { withTimezone: true });
 
 export const webhookRegistrations = pgTable('webhook_registrations', {
@@ -76,6 +94,8 @@ export const webhookRegistrations = pgTable('webhook_registrations', {
   userId: uuid('user_id').notNull(),
   workflowId: uuid('workflow_id').notNull().unique(),
   enabled: boolean('enabled').default(false).notNull(),
+  provider: webhookProvider('provider').default('nexora').notNull(),
+  tallyConfig: jsonb('tally_config').$type<TallyWebhookConfig>(),
   eventType: varchar('event_type', { length: 64 }).notNull(),
   fields: jsonb('fields').$type<WebhookFields>().notNull(),
   maxBodyBytes: integer('max_body_bytes').notNull(),
@@ -87,6 +107,10 @@ export const webhookRegistrations = pgTable('webhook_registrations', {
   index('webhook_registrations_owner_idx').on(t.userId),
   check('webhook_body_limit_check', sql`${t.maxBodyBytes} between 32 and 65536`),
   check('webhook_fields_object_check', sql`jsonb_typeof(${t.fields}) = 'object'`),
+  check('webhook_provider_config_check', sql`
+    (${t.provider} = 'nexora' and ${t.tallyConfig} is null)
+    or (${t.provider} = 'tally' and ${t.tallyConfig} is not null and jsonb_typeof(${t.tallyConfig}) = 'object')
+  `),
 ]);
 
 export const webhookSigningKeys = pgTable('webhook_signing_keys', {
@@ -115,6 +139,7 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
 
 export const executionStatus = pgEnum('execution_status',
   ['success', 'failed', 'cancelled'] as const satisfies readonly ExecutionStatus[]);
+export const executionSource = pgEnum('execution_source', ['manual', 'webhook', 'schedule']);
 
 function isRedactedPayload(column: AnyPgColumn) {
   return sql`coalesce(
@@ -148,6 +173,7 @@ export const executions = pgTable('executions', {
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   workflowId: uuid('workflow_id').references(() => workflows.id, { onDelete: 'set null' }),
   workflowNameSnapshot: varchar('workflow_name_snapshot', { length: 120 }).notNull(),
+  source: executionSource('source').default('manual').notNull(),
   status: executionStatus('status').notNull(),
   input: jsonb('input').$type<ExecutionPayloadSummary>().notNull(),
   output: jsonb('output').$type<ExecutionPayloadSummary>(),
@@ -186,6 +212,42 @@ export const executionSteps = pgTable('execution_steps', {
   check('execution_steps_order_valid', sql`${table.stepOrder} >= 0`),
   check('execution_steps_condition_result_valid', sql`${table.conditionResult} is null or (${table.nodeType} = 'condition' and ${table.status} = 'success')`),
   ...executionResultChecks(table, 'execution_steps'),
+]);
+
+const scheduleTimestamp = (name: string) => timestamp(name, { withTimezone: true });
+
+export const workflowSchedules = pgTable('workflow_schedules', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workflowId: uuid('workflow_id').notNull().unique(),
+  userId: uuid('user_id').notNull(),
+  enabled: boolean('enabled').default(false).notNull(),
+  revision: uuid('revision').defaultRandom().notNull(),
+  nextRunAt: scheduleTimestamp('next_run_at'),
+  lastRunAt: scheduleTimestamp('last_run_at'),
+  createdAt: scheduleTimestamp('created_at').defaultNow().notNull(),
+  updatedAt: scheduleTimestamp('updated_at').defaultNow().notNull(),
+}, table => [
+  foreignKey({ name: 'workflow_schedules_owner_fk', columns: [table.workflowId, table.userId], foreignColumns: [workflows.id, workflows.userId] }).onDelete('cascade'),
+  index('workflow_schedules_due_idx').on(table.nextRunAt, table.id).where(sql`${table.enabled} = true`),
+  index('workflow_schedules_owner_idx').on(table.userId),
+  check('workflow_schedules_next_run_valid', sql`${table.enabled} = (${table.nextRunAt} is not null)`),
+]);
+
+export const scheduleOccurrenceState = pgEnum('schedule_occurrence_state', ['claimed', 'running', 'finished', 'abandoned']);
+export const scheduleOccurrences = pgTable('schedule_occurrences', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scheduleId: uuid('schedule_id').notNull().references(() => workflowSchedules.id, { onDelete: 'cascade' }),
+  revision: uuid('revision').notNull(),
+  scheduledAt: scheduleTimestamp('scheduled_at').notNull(),
+  claimedAt: scheduleTimestamp('claimed_at').notNull(),
+  leaseUntil: scheduleTimestamp('lease_until').notNull(),
+  startedAt: scheduleTimestamp('started_at'),
+  state: scheduleOccurrenceState('state').default('claimed').notNull(),
+  executionId: uuid('execution_id').unique().references(() => executions.id, { onDelete: 'set null' }),
+}, table => [
+  uniqueIndex('schedule_occurrences_identity_idx').on(table.scheduleId, table.revision, table.scheduledAt),
+  uniqueIndex('schedule_occurrences_in_flight_idx').on(table.scheduleId).where(sql`${table.state} in ('claimed', 'running')`),
+  index('schedule_occurrences_recovery_idx').on(table.leaseUntil, table.id).where(sql`${table.state} in ('claimed', 'running')`),
 ]);
 
 export const usersRelations = relations(users, ({ many }) => ({

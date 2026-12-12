@@ -2,24 +2,35 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../config/db';
+import { publicWebhookOrigin } from '../config/env';
 import { webhookRegistrations as registrations, webhookSigningKeys as keys, workflows } from '../db/schema';
 import { validateExecutionGraph } from '../engine/graph-validator';
 import type { ExecutionTransaction } from '../services/execution-history.service';
 import { containsCredential } from '../validators/workflow-json';
+import { tallyConfigSchema, tallyEventType, tallyFields, tallySecretSchema } from './tally-webhook';
 import { encryptWebhookSecret, webhookEncryptionKey } from './webhook-encryption';
 import { generateWebhookSigningSecret } from './webhook-signature';
 
 const allowedField = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/)
   .refine(value => !/^(constructor|prototype)$|nxwh_[A-Za-z0-9_-]{43}/i.test(value) && !containsCredential({ [value]: null }));
+const maxBodyBytes = z.number().int().min(32).max(65536);
 const policy = {
   eventType: z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/)
     .refine(value => !/nxwh_[A-Za-z0-9_-]{43}/i.test(value) && !containsCredential(value)),
   fields: z.record(allowedField, z.enum(['string', 'number', 'boolean', 'null']))
     .refine(fields => Object.keys(fields).length <= 32),
-  maxBodyBytes: z.number().int().min(32).max(65536),
+  maxBodyBytes,
 };
-export const createRegistrationSchema = z.strictObject({ workflowId: z.uuid(), ...policy });
-export const updateRegistrationSchema = z.strictObject({ ...policy, enabled: z.boolean() }).partial()
+export const createRegistrationSchema = z.union([
+  z.strictObject({ workflowId: z.uuid(), provider: z.literal('nexora').optional(), ...policy }),
+  z.strictObject({
+    workflowId: z.uuid(), provider: z.literal('tally'), tallyConfig: tallyConfigSchema,
+    signingSecret: tallySecretSchema, maxBodyBytes,
+  }),
+]);
+export const updateRegistrationSchema = z.strictObject({
+  ...policy, enabled: z.boolean(), tallyConfig: tallyConfigSchema, signingSecret: tallySecretSchema,
+}).partial()
   .refine(patch => Object.keys(patch).length > 0);
 export const rotationSchema = z.strictObject({ overlapSeconds: z.number().int().min(0).max(300).default(0) });
 export const registrationQuerySchema = z.strictObject({ workflowId: z.uuid().optional(), offset: z.string().regex(/^\d{1,6}$/).transform(Number).optional() });
@@ -40,12 +51,14 @@ function requireEncryptionKey() {
 
 function metadata(row: typeof registrations.$inferSelect) {
   const { revision: _revision, userId: _userId, ...safe } = row;
-  return { ...safe, receiverPath: '/api/webhooks/' + row.id };
+  return { ...safe, receiverPath: '/api/webhooks/' + row.id, ...(publicWebhookOrigin && { publicWebhookOrigin }) };
 }
 
-async function addKey(tx: ExecutionTransaction, webhookId: string, encryptionKey: Buffer, activeFrom: Date) {
+async function addKey(
+  tx: ExecutionTransaction, webhookId: string, encryptionKey: Buffer, activeFrom: Date,
+  signingSecret = generateWebhookSigningSecret(),
+) {
   const keyId = randomUUID();
-  const signingSecret = generateWebhookSigningSecret();
   await tx.insert(keys).values({
     id: keyId, webhookId, activeFrom, encryptedSecret: encryptWebhookSecret(signingSecret, encryptionKey, webhookId, keyId),
   });
@@ -54,13 +67,20 @@ async function addKey(tx: ExecutionTransaction, webhookId: string, encryptionKey
 
 export async function createRegistration(userId: string, input: z.infer<typeof createRegistrationSchema>) {
   const encryptionKey = requireEncryptionKey();
+  const { workflowId } = input;
+  const tally = input.provider === 'tally';
+  const settings = tally
+    ? { provider: input.provider, tallyConfig: input.tallyConfig, eventType: tallyEventType, fields: tallyFields }
+    : { provider: 'nexora' as const, eventType: input.eventType, fields: input.fields };
   return db.transaction(async tx => {
     const [workflow] = await tx.select({ id: workflows.id }).from(workflows)
-      .where(and(eq(workflows.id, input.workflowId), eq(workflows.userId, userId))).for('key share');
+      .where(and(eq(workflows.id, workflowId), eq(workflows.userId, userId))).for('key share');
     if (!workflow) throw new RegistrationError(404, 'Workflow not found.');
-    const [registration] = await tx.insert(registrations).values({ ...input, userId }).onConflictDoNothing().returning();
+    const [registration] = await tx.insert(registrations)
+      .values({ ...settings, userId, workflowId, maxBodyBytes: input.maxBodyBytes }).onConflictDoNothing().returning();
     if (!registration) throw new RegistrationError(409, 'This workflow already has a webhook registration.');
-    return { ...metadata(registration), ...await addKey(tx, registration.id, encryptionKey, clock()) };
+    const key = await addKey(tx, registration.id, encryptionKey, clock(), tally ? input.signingSecret : undefined);
+    return tally ? metadata(registration) : { ...metadata(registration), ...key };
   });
 }
 
@@ -92,6 +112,24 @@ async function lockRegistration(tx: ExecutionTransaction, userId: string, id: st
 export async function updateRegistration(userId: string, id: string, patch: z.infer<typeof updateRegistrationSchema>) {
   return db.transaction(async tx => {
     const registration = await lockRegistration(tx, userId, id);
+    const { signingSecret, ...settings } = patch;
+    if (registration.provider === 'tally') {
+      if (patch.fields !== undefined || patch.eventType !== undefined) {
+        throw new RegistrationError(422, 'Tally uses the fixed lead event policy.');
+      }
+      if ((patch.tallyConfig || signingSecret || patch.maxBodyBytes !== undefined) &&
+          (registration.enabled || patch.enabled === true)) {
+        throw new RegistrationError(409, 'Disable the Tally webhook before changing its settings.');
+      }
+      if (signingSecret) {
+        const master = requireEncryptionKey();
+        const now = clock();
+        await tx.update(keys).set({ revokedAt: now }).where(and(eq(keys.webhookId, id), isNull(keys.revokedAt)));
+        await addKey(tx, id, master, now, signingSecret);
+      }
+    } else if (patch.tallyConfig || signingSecret) {
+      throw new RegistrationError(422, 'Tally settings require a Tally webhook registration.');
+    }
     if (patch.enabled === true) {
       requireEncryptionKey();
       const [workflow] = await tx.select().from(workflows)
@@ -102,7 +140,7 @@ export async function updateRegistration(userId: string, id: string, patch: z.in
       const [active] = await tx.select({ id: keys.id }).from(keys).where(and(eq(keys.webhookId, id), isNull(keys.revokedAt), isNull(keys.verifyUntil))).limit(1);
       if (!active) throw new RegistrationError(422, 'Rotate the signing key before enabling this registration.');
     }
-    const [saved] = await tx.update(registrations).set({ ...patch, updatedAt: new Date(),
+    const [saved] = await tx.update(registrations).set({ ...settings, updatedAt: new Date(),
       revision: sql`${registrations.revision} + 1` }).where(owner(userId, id)).returning();
     if (!saved) throw new RegistrationError(404, 'Webhook registration not found.');
     return metadata(saved);
@@ -112,7 +150,8 @@ export async function updateRegistration(userId: string, id: string, patch: z.in
 export async function rotateSigningKey(userId: string, id: string, overlapSeconds: number) {
   const encryptionKey = requireEncryptionKey();
   return db.transaction(async tx => {
-    await lockRegistration(tx, userId, id);
+    const registration = await lockRegistration(tx, userId, id);
+    if (registration.provider !== 'nexora') throw new RegistrationError(422, 'Replace the Tally signing secret in webhook settings.');
     const now = clock();
     const expires = new Date(now.getTime() + overlapSeconds * 1000);
     await tx.update(keys).set({ verifyUntil: sql`least(${keys.verifyUntil}, ${expires.toISOString()}::timestamptz)` })
@@ -123,7 +162,8 @@ export async function rotateSigningKey(userId: string, id: string, overlapSecond
 
 export async function revokeSigningKey(userId: string, id: string, keyId: string) {
   await db.transaction(async tx => {
-    await lockRegistration(tx, userId, id);
+    const registration = await lockRegistration(tx, userId, id);
+    if (registration.provider !== 'nexora') throw new RegistrationError(422, 'Disable the Tally webhook or replace its signing secret.');
     const [key] = await tx.update(keys).set({ revokedAt: sql`coalesce(${keys.revokedAt}, now())` })
       .where(and(eq(keys.webhookId, id), eq(keys.id, keyId))).returning({ id: keys.id });
     if (!key) throw new RegistrationError(404, 'Webhook signing key not found.');

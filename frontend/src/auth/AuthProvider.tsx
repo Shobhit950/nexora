@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { PreferencesProvider } from '../preferences/PreferencesProvider';
 import * as auth from './api';
 
 type AuthContextValue = {
@@ -27,7 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{ ...session, loading, login: auth.login, logout: auth.logout }}>
-      {children}
+      <PreferencesProvider accountId={session.user?.id}>{children}</PreferencesProvider>
     </AuthContext.Provider>
   );
 }

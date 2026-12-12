@@ -8,7 +8,7 @@ type DeliveryContext = {
   ownerId: string;
   workflowId: string;
   executionId: string;
-  trigger: 'manual' | 'webhook';
+  trigger: 'manual' | 'webhook' | 'schedule';
 };
 const executionIdentity = z.uuid();
 
@@ -58,13 +58,14 @@ function takeSendSlot(ownerId: string) {
 export function workflowEmailSender({ ownerId, workflowId, executionId, trigger }: DeliveryContext): EmailSender {
   return async (message, nodeId, signal) => {
     signal.throwIfAborted();
-    if ((trigger !== 'manual' && trigger !== 'webhook') ||
+    if ((trigger !== 'manual' && trigger !== 'webhook' && trigger !== 'schedule') ||
         ![ownerId, workflowId, executionId].every(id => executionIdentity.safeParse(id).success)) {
       throw new SendEmailError('Send Email requires an authorized workflow execution.');
     }
     const { mode, apiKey, from } = deliveryConfig();
-    if (mode === 'test' || trigger === 'webhook') {
-      const allowlist = recipientAllowlist(mode === 'test' ? process.env.EMAIL_TEST_RECIPIENTS : process.env.EMAIL_WEBHOOK_RECIPIENTS);
+    if (mode === 'test' || trigger !== 'manual') {
+      const allowlist = recipientAllowlist(mode === 'test' ? process.env.EMAIL_TEST_RECIPIENTS
+        : trigger === 'webhook' ? process.env.EMAIL_WEBHOOK_RECIPIENTS : process.env.EMAIL_SCHEDULE_RECIPIENTS);
       if (!allowlist?.has(normalizeAddress(message.to))) throw new SendEmailError('Email recipient is not approved for this delivery mode.');
     }
     takeSendSlot(ownerId);

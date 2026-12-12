@@ -1,10 +1,11 @@
-﻿import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
+import type { Connection, Edge, Node, XYPosition } from '@xyflow/react';
 import type { ConditionDefinition, MappingConfig, Workflow, WorkflowEdge, WorkflowNode } from '../../services/workflowApi';
 import type { WorkflowJson } from '../../services/workflowExecution';
 import { workflowJsonProblem } from './executionPresentation';
 import { hydrateHttpRequest, prepareHttpRequest, type HttpRequestDraft } from './httpRequestDraft';
 import { parseEditorFieldPath } from './fieldPath';
-import { emailSettingsErrors } from './sendEmailDraft';
+import { defaultSchedule, prepareSchedule, scheduleDraft, type ScheduleDraft } from './scheduleDraft';
+import { emailSettingsErrors, slackTextError } from './sendEmailDraft';
 
 export const MAX_NODES = 100;
 export const MAX_EDGES = 200;
@@ -19,11 +20,13 @@ export const operations = ['trim', 'uppercase', 'lowercase'] as const satisfies 
 export const nodeCatalog = {
   manualTrigger: { label: 'Manual Trigger', description: 'Start when triggered manually', color: '#c5a0fc' },
   webhookTrigger: { label: 'Webhook Trigger', description: 'Start from a signed event', color: '#d0a5fa' },
+  scheduleTrigger: { label: 'Schedule Trigger', description: 'Start on a recurring schedule', color: '#c5a0fc' },
   transform: { label: 'Transform', description: 'Change the format of text', color: '#91ddef' },
   delay: { label: 'Delay', description: 'Wait for a set duration', color: '#f0bc84' },
   httpRequest: { label: 'HTTP Request', description: 'Call a public HTTP endpoint', color: '#a4b6ff' },
   mapping: { label: 'Mapping', description: 'Copy JSON fields', color: '#9fe3bb' },
   saveLead: { label: 'Save Lead', description: 'Store customer lead details', color: '#8bd7cc' },
+  sendSlack: { label: 'Send Slack Message', description: 'Post to your Slack channel', color: '#81d6d5' },
   sendEmail: { label: 'Send Email', description: 'Send a plain-text email', color: '#f2aa9b' },
   condition: { label: 'Condition', description: 'Choose a branch', color: '#efadcf' },
 } satisfies Record<NodeKind, { label: string; description: string; color: string }>;
@@ -32,9 +35,10 @@ type JsonNodeKind = 'mapping' | 'condition';
 const defaultMapping = { output: 'merge', onMissing: 'error' } as const satisfies Pick<MappingConfig, 'output' | 'onMissing'>;
 type JsonNodeDraft<Kind extends JsonNodeKind> = Pick<WorkflowNode, 'id' | 'position'> & { type: Kind; data: { json: string } };
 
-type DraftNode = Exclude<WorkflowNode, { type: 'delay' | 'httpRequest' | JsonNodeKind }>
+type DraftNode = Exclude<WorkflowNode, { type: 'delay' | 'httpRequest' | 'scheduleTrigger' | JsonNodeKind }>
   | (Omit<Extract<WorkflowNode, { type: 'delay' }>, 'data'> & { data: { durationMs: string } })
   | (Omit<Extract<WorkflowNode, { type: 'httpRequest' }>, 'data'> & { data: HttpRequestDraft })
+  | (Omit<Extract<WorkflowNode, { type: 'scheduleTrigger' }>, 'data'> & { data: ScheduleDraft })
   | JsonNodeDraft<'mapping'> | JsonNodeDraft<'condition'>;
 
 export type EditorNode = Node & DraftNode;
@@ -50,7 +54,7 @@ export function isNodeKind(value: string): value is NodeKind {
   return Object.hasOwn(nodeCatalog, value);
 }
 
-export const isTrigger = (type: NodeKind | undefined) => type === 'manualTrigger' || type === 'webhookTrigger';
+export const isTrigger = (type: NodeKind | undefined) => type === 'manualTrigger' || type === 'webhookTrigger' || type === 'scheduleTrigger';
 
 function newGraphId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -62,10 +66,12 @@ export function createNode(type: NodeKind, position: XYPosition): EditorNode {
   switch (type) {
     case 'manualTrigger': return { ...base, type, data: {} };
     case 'webhookTrigger': return { ...base, type, data: {} };
+    case 'scheduleTrigger': return { ...base, type, data: defaultSchedule() };
     case 'transform': return { ...base, type, data: { operation: 'trim' } };
     case 'delay': return { ...base, type, data: { durationMs: '1000' } };
     case 'httpRequest': return { ...base, type, data: hydrateHttpRequest({ method: 'GET', url: '' }) };
     case 'saveLead': return { ...base, type, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } };
+    case 'sendSlack': return { ...base, type, data: { text: '' } };
     case 'sendEmail': return { ...base, type, data: { recipientPath: 'email', subject: '', text: '' } };
     case 'mapping': return { ...base, type, data: { json: JSON.stringify({
       mappings: [{ source: 'text', target: 'text' }], ...defaultMapping,
@@ -112,6 +118,7 @@ export function hydrateGraph(workflow: Pick<Workflow, 'nodes' | 'edges'>): Edito
       const ariaLabel = nodeCatalog[node.type].label;
       if (node.type === 'delay') return { ...node, ariaLabel, data: { durationMs: String(node.data.durationMs) } };
       if (node.type === 'httpRequest') return { ...node, ariaLabel, data: hydrateHttpRequest(node.data) };
+      if (node.type === 'scheduleTrigger') return { ...node, ariaLabel, data: scheduleDraft(node.data) };
       if (node.type === 'mapping' || node.type === 'condition') {
         return { ...node, ariaLabel, data: { json: JSON.stringify(node.data, null, 2) } };
       }
@@ -137,11 +144,13 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
       switch (type) {
         case 'manualTrigger': return { ...base, type, data: {} };
         case 'webhookTrigger': return { ...base, type, data: {} };
+        case 'scheduleTrigger': return { ...base, type, data };
         case 'transform': return { ...base, type, data: { operation: data.operation } };
         case 'delay': return { ...base, type, data: { durationMs: data.durationMs } };
         case 'httpRequest': return { ...base, type, data };
         case 'saveLead': return { ...base, type, data };
         case 'sendEmail': return { ...base, type, data };
+        case 'sendSlack': return { ...base, type, data };
         case 'mapping': return { ...base, type, data };
         case 'condition': return { ...base, type, data };
       }
@@ -150,6 +159,46 @@ export function graphDraft({ nodes, edges }: EditorGraph) {
       id, source, target, ...data?.storedHandles, ...(type !== undefined && { type }),
     })),
   };
+}
+
+function conditionSettingsError(definition: Record<string, WorkflowJson>): string | undefined {
+  let comparisons = 0;
+  function check(value: WorkflowJson, groupDepth: number): string | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Enter a condition object.';
+    const { field, operator, value: threshold, conditions } = value;
+    const hasExtraFields = (keys: string[]) => Object.keys(value).some(key => !keys.includes(key));
+    if (operator === 'AND' || operator === 'OR') {
+      if (groupDepth >= 5) return 'Use at most five nested condition groups.';
+      if (hasExtraFields(['operator', 'conditions']) || !Array.isArray(conditions) || !conditions.length) {
+        return 'An AND or OR group needs a nonempty conditions array.';
+      }
+      if (conditions.length > 50) return 'Use at most 50 conditions.';
+      for (const child of conditions) {
+        const error = check(child, groupDepth + 1);
+        if (error) return error;
+      }
+      return;
+    }
+    if (typeof field !== 'string' || !parseEditorFieldPath(field)) return 'Enter a valid field path, such as budget.';
+    if (++comparisons > 50) return 'Use at most 50 conditions.';
+    switch (operator) {
+      case 'greaterThan': case 'greaterThanOrEqual': case 'lessThan': case 'lessThanOrEqual':
+        if (typeof threshold !== 'number') return 'The comparison value must be a JSON number. Enter 50000 without quotes.';
+        break;
+      case 'equals': case 'notEquals':
+        if (threshold === undefined || (threshold !== null && typeof threshold === 'object')) {
+          return 'Use a string, number, boolean, or null as the comparison value.';
+        }
+        break;
+      case 'exists': case 'notExists':
+        if (hasExtraFields(['field', 'operator'])) return 'Exists and Not Exists use only field and operator.';
+        return;
+      default:
+        return 'Use a supported operator such as greaterThan or equals.';
+    }
+    if (hasExtraFields(['field', 'operator', 'value'])) return 'A comparison uses only field, operator, and value.';
+  }
+  return check(definition, 0);
 }
 
 export function parseNodeSettings(kind: JsonNodeKind, text: string): { config: Record<string, WorkflowJson> } | { error: string } {
@@ -164,6 +213,10 @@ export function parseNodeSettings(kind: JsonNodeKind, text: string): { config: R
   if (new TextEncoder().encode(JSON.stringify(config)).length > limitKiB * 1024) {
     return { error: `The configuration must fit within ${limitKiB} KiB.` };
   }
+  if (kind === 'condition') {
+    const error = conditionSettingsError(config);
+    if (error) return { error };
+  }
   return { config };
 }
 
@@ -175,6 +228,26 @@ export function parseDuration(value: string) {
   const duration = Number(value);
   return /^\d+$/.test(value) && Number.isInteger(duration) && duration >= 1 && duration <= 60_000
     ? duration : null;
+}
+
+export function describeInvalidWorkflowFields(fields: unknown, nodes: WorkflowNode[]) {
+  if (!Array.isArray(fields)) return;
+  const settingNames = new Map([
+    ['operator', 'operator'], ['field', 'field path'], ['value', 'comparison value'],
+    ['text', 'message text'], ['budgetPath', 'budget source path'], ['emailPath', 'email source path'],
+    ['namePath', 'name source path'], ['recipientPath', 'recipient source path'],
+    ['recipientEmail', 'recipient email'], ['durationMs', 'duration'], ['url', 'URL'],
+    ['every', 'interval'], ['time', 'time'], ['timezone', 'timezone'], ['weekday', 'weekday'],
+  ]);
+  for (const field of fields) {
+    if (typeof field !== 'string') continue;
+    const nodeIndex = /^nodes\.(\d+)(?:\.|$)/.exec(field)?.[1];
+    if (nodeIndex === undefined) continue;
+    const node = nodes[Number(nodeIndex)];
+    if (!node) continue;
+    const setting = settingNames.get(field.split('.').at(-1) ?? '');
+    return `Check the ${setting ?? 'settings'} on ${nodeCatalog[node.type].label} (Node ${Number(nodeIndex) + 1}).`;
+  }
 }
 
 function sortJsonKeys(value: WorkflowJson): WorkflowJson {
@@ -189,6 +262,7 @@ export function graphSignature(draft: ReturnType<typeof graphDraft>) {
   return JSON.stringify({
     nodes: [...draft.nodes].sort(byId).map(node => {
       if (node.type === 'delay') return { ...node, data: { durationMs: parseDuration(node.data.durationMs) ?? node.data.durationMs } };
+      if (node.type === 'scheduleTrigger') return { ...node, data: sortJsonKeys(prepareSchedule(node.data).config ?? node.data) };
       if (node.type === 'saveLead' || node.type === 'sendEmail') return { ...node, data: sortJsonKeys(node.data) };
       if (node.type === 'httpRequest') {
         const config = prepareHttpRequest(node.data).config;
@@ -231,6 +305,10 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
       const durationMs = parseDuration(node.data.durationMs);
       if (durationMs === null) return { error: 'Each Delay node needs a whole number from 1 to 60,000 ms.' };
       nodes.push({ ...node, data: { durationMs } });
+    } else if (node.type === 'scheduleTrigger') {
+      const { config, errors } = prepareSchedule(node.data);
+      if (!config) return { error: 'Schedule Trigger. ' + Object.values(errors).find(Boolean) };
+      nodes.push({ ...node, data: config });
     } else if (node.type === 'httpRequest') {
       const { config, errors } = prepareHttpRequest(node.data);
       if (!config) return { error: 'HTTP Request. ' + Object.values(errors).find(Boolean) };
@@ -244,6 +322,10 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
     } else {
       if (node.type === 'saveLead' && !Object.values(node.data).every(validLeadPath)) {
         return { error: 'Save Lead needs valid source field paths for name, email, and budget.' };
+      }
+      if (node.type === 'sendSlack') {
+        const error = slackTextError(node.data.text);
+        if (error) return { error };
       }
       if (node.type === 'sendEmail') {
         const [error] = Object.values(emailSettingsErrors(node.data));
@@ -277,6 +359,11 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
   }
 
   const graph = { nodes, edges: draft.edges };
+  if (nodes.filter(node => isTrigger(node.type)).length > 1) return { error: 'Keep one trigger and remove the extras.' };
+  if (nodes.some(node => node.type === 'scheduleTrigger')) {
+    const error = executionTopologyHint(graph);
+    if (error) return { error };
+  }
   if (new TextEncoder().encode(JSON.stringify(graph)).length > 102_400) {
     return { error: 'This workflow is too large to save. Remove some connections and try again.' };
   }
@@ -287,9 +374,12 @@ export function prepareGraph(draft: ReturnType<typeof graphDraft>, savedEdges: W
 export function executionGraphHint(draft: ReturnType<typeof graphDraft>, savedEdges: WorkflowEdge[]) {
   const prepared = prepareGraph(draft, savedEdges);
   if ('error' in prepared) return prepared.error;
-  const { nodes, edges } = prepared.graph;
+  return executionTopologyHint(prepared.graph);
+}
+
+function executionTopologyHint({ nodes, edges }: Pick<Workflow, 'nodes' | 'edges'>) {
   const triggers = nodes.filter(node => isTrigger(node.type));
-  if (!triggers.length) return 'Add a Manual Trigger or Webhook Trigger.';
+  if (!triggers.length) return 'Add a Manual, Webhook, or Schedule Trigger.';
   if (triggers.length > 1) return 'Keep one trigger and remove the extras.';
   if (triggers[0].type === 'webhookTrigger' && nodes.some(node => node.type === 'httpRequest')) {
     return 'Remove HTTP Request nodes from webhook workflows.';

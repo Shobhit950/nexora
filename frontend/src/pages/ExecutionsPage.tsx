@@ -7,8 +7,9 @@ import { Dropdown, type DropdownOption } from '../components/Dropdown';
 import { ExecutionStatusBadge } from '../components/dashboard/ExecutionStatusBadge';
 import { ExecutionWorkflowFilter } from '../components/dashboard/ExecutionWorkflowFilter';
 import { HistoryId } from '../components/dashboard/HistoryId';
-import { runDuration, runStatusLabel, runTime } from '../components/workflow-editor/executionPresentation';
-import { isExecutionUuid, listExecutions, type ExecutionStatus } from '../services/executionHistoryApi';
+import { runDateOptions, runDuration, runStatusLabel } from '../components/workflow-editor/executionPresentation';
+import { usePreferredDateFormat } from '../preferences/preferences';
+import { executionSourceLabel, isExecutionUuid, listExecutions, type ExecutionStatus } from '../services/executionHistoryApi';
 import { useExecutionRequest } from '../services/useExecutionRequest';
 import './executionHistory.css';
 
@@ -20,9 +21,11 @@ const statusOptions = [
   { value: 'cancelled', label: runStatusLabel.cancelled, icon: CircleMinus, tone: 'neutral' },
 ] satisfies readonly DropdownOption<ExecutionStatus | ''>[];
 
-const conciseTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const dateOptions = { dateStyle: 'medium', timeStyle: 'short' } as const;
 
 export function ExecutionsPage() {
+  const conciseTime = usePreferredDateFormat(dateOptions);
+  const exactTime = usePreferredDateFormat(runDateOptions);
   const [params, setParams] = useSearchParams();
   const rawStatus = params.get('status');
   const status = rawStatus && Object.hasOwn(runStatusLabel, rawStatus) ? rawStatus as ExecutionStatus : '';
@@ -98,12 +101,13 @@ export function ExecutionsPage() {
                       <Link className="history-run-link" to={{ pathname: '/dashboard/executions/' + run.id, search: query }}>
                         <span>{run.workflowNameSnapshot}</span><ArrowUpRight size={15} aria-hidden="true" />
                       </Link>
+                      <small>{executionSourceLabel[run.source]}</small>
                       {run.workflowId ? <HistoryId id={run.workflowId} label="Workflow ID"
                         onFilter={() => run.workflowId && updateFilters(status, run.workflowId)} />
                         : <small>Deleted workflow</small>}
                     </td>
                     <td data-label="Status" role="cell"><ExecutionStatusBadge status={run.status} /></td>
-                    <td data-label="Started" role="cell"><time dateTime={run.startedAt} title={runTime(run.startedAt)}>{conciseTime.format(new Date(run.startedAt))}</time></td>
+                    <td data-label="Started" role="cell"><time dateTime={run.startedAt} title={exactTime.format(new Date(run.startedAt))}>{conciseTime.format(new Date(run.startedAt))}</time></td>
                     <td data-label="Duration" role="cell">{runDuration(run.durationMs)}</td>
                     <td data-label="Execution ID" role="cell"><HistoryId id={run.id} label="Execution ID" /></td>
                   </tr>

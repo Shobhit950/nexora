@@ -7,7 +7,7 @@ import { authError } from '../auth/api';
 import { ExecutionStatusBadge } from '../components/dashboard/ExecutionStatusBadge';
 import { copyRunJson, runDuration, runTime } from '../components/workflow-editor/executionPresentation';
 import { nodeCatalog } from '../components/workflow-editor/graph';
-import { getExecution, isExecutionUuid, type ExecutionDetails, type ExecutionStep, type HistoricalPayload } from '../services/executionHistoryApi';
+import { executionSourceLabel, getExecution, isExecutionUuid, type ExecutionDetails, type ExecutionStep, type HistoricalPayload } from '../services/executionHistoryApi';
 import { useExecutionRequest } from '../services/useExecutionRequest';
 import './executionHistory.css';
 
@@ -70,6 +70,7 @@ function ExecutionReport({ run }: { run: ExecutionDetails }) {
         </div>
         <span className="history-copy-status" role="status">{copyStatus}</span>
         <dl className="history-summary-grid">
+          <div><dt>Trigger</dt><dd>{executionSourceLabel[run.source]}</dd></div>
           <div><dt>Duration</dt><dd>{runDuration(run.durationMs)}</dd></div>
           <div><dt>Started</dt><dd><time dateTime={run.startedAt} title={run.startedAt}>{runTime(run.startedAt)}</time></dd></div>
           <div><dt>Finished</dt><dd><time dateTime={run.finishedAt} title={run.finishedAt}>{runTime(run.finishedAt)}</time></dd></div>

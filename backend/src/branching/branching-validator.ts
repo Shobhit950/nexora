@@ -55,7 +55,7 @@ export function validateBranchingTopology(graph: BranchingGraph): Validation {
   for (const node of graph.nodes) {
     if (nodes.has(node.id)) return branchingFailure('DUPLICATE_NODE_ID', { nodeId: node.id });
     nodes.set(node.id, node);
-    if (node.type === 'manualTrigger' || node.type === 'webhookTrigger') triggers.push(node.id);
+    if (node.type === 'manualTrigger' || node.type === 'webhookTrigger' || node.type === 'scheduleTrigger') triggers.push(node.id);
   }
   const [triggerId, extraTrigger] = triggers;
   if (triggerId === undefined) return branchingFailure('MISSING_TRIGGER');

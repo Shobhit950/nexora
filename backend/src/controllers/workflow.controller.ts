@@ -1,7 +1,8 @@
 import type { ErrorRequestHandler, Request, Response } from 'express';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import type { ExecutionError } from '../engine/execution.types';
 import type { AuthLocals } from '../middleware/require-auth';
+import { getWorkflowSchedule, setWorkflowSchedule, WorkflowScheduleError } from '../scheduling/schedule.service';
 import {
   createWorkflow, deleteWorkflow, getWorkflow, InvalidWorkflowGraphError, listWorkflows, updateWorkflow,
 } from '../services/workflow.service';
@@ -12,6 +13,10 @@ import {
 } from '../validators/workflow.validator';
 
 type AuthResponse = Response<unknown, AuthLocals>;
+const scheduleChangeSchema = z.discriminatedUnion('enabled', [
+  z.strictObject({ enabled: z.literal(false) }),
+  z.strictObject({ enabled: z.literal(true), workflowVersion: z.iso.datetime() }),
+]);
 
 const runErrorStatus: Record<ExecutionError['code'], number> = {
   INVALID_INPUT: 400,
@@ -50,6 +55,22 @@ export async function updateWorkflowController(req: Request, res: AuthResponse) 
     return;
   }
   res.json(workflow);
+}
+
+export async function getWorkflowScheduleController(req: Request, res: AuthResponse) {
+  res.set('Cache-Control', 'no-store');
+  const { id } = workflowParamsSchema.parse(req.params);
+  const status = await getWorkflowSchedule(res.locals.userId, id);
+  if (!status) res.status(404).json({ error: 'Workflow not found' });
+  else res.json(status);
+}
+
+export async function setWorkflowScheduleController(req: Request, res: AuthResponse) {
+  res.set('Cache-Control', 'no-store');
+  const { id } = workflowParamsSchema.parse(req.params);
+  const status = await setWorkflowSchedule(res.locals.userId, id, scheduleChangeSchema.parse(req.body));
+  if (!status) res.status(404).json({ error: 'Workflow not found' });
+  else res.json(status);
 }
 
 export async function runWorkflowController(req: Request, res: AuthResponse) {
@@ -107,6 +128,10 @@ export const handleWorkflowError: ErrorRequestHandler = (error: unknown, _req, r
   }
   if (error instanceof InvalidWorkflowGraphError) {
     res.status(400).json({ error: error.message });
+    return;
+  }
+  if (error instanceof WorkflowScheduleError) {
+    res.status(error.status).json({ error: error.message });
     return;
   }
 

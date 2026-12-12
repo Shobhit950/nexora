@@ -3,9 +3,11 @@ import { conditionConfigSchema } from '../conditions/condition.schema';
 import type { WorkflowEdge } from '../db/workflow.types';
 import { validateMappingJson } from '../mapping/mapping-json';
 import { mappingConfigSchema, maxMappingConfigurationBytes, type MappingConfig } from '../mapping/mapping.schema';
+import { scheduleConfigSchema } from '../scheduling/schedule-config';
 import { httpRequestConfigSchema } from './http-request.schema';
 import { saveLeadConfigSchema } from './save-lead.schema';
 import { sendEmailConfigSchema } from './send-email.schema';
+import { sendSlackConfigSchema } from './slack.schema';
 
 const graphId = z.string().min(1).max(64).regex(/^[A-Za-z0-9_.-]+$/);
 const coordinate = z.number().min(-1_000_000).max(1_000_000);
@@ -25,6 +27,7 @@ const mappingNodeSchema = z.strictObject({
 // Only allow specific non-secret settings. New node types need an explicit schema.
 const nodeSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...nodeFields, type: z.literal('manualTrigger'), data: z.strictObject({}) }),
+  z.strictObject({ ...nodeFields, type: z.literal('scheduleTrigger'), data: scheduleConfigSchema }),
   z.strictObject({
     ...nodeFields,
     type: z.literal('transform'),
@@ -39,6 +42,7 @@ const nodeSchema = z.discriminatedUnion('type', [
   conditionNodeSchema,
   z.strictObject({ ...nodeFields, type: z.literal('saveLead'), data: saveLeadConfigSchema }),
   z.strictObject({ ...nodeFields, type: z.literal('sendEmail'), data: sendEmailConfigSchema }),
+  z.strictObject({ ...nodeFields, type: z.literal('sendSlack'), data: sendSlackConfigSchema }),
 ]);
 
 const edgeSchema = z.strictObject({

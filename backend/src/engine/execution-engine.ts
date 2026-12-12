@@ -10,6 +10,7 @@ import { executeHttpRequest } from './executors/http-request.executor';
 import { executeManualTrigger } from './executors/manual-trigger.executor';
 import { executeSaveLead, SaveLeadError } from './executors/save-lead.executor';
 import { executeSendEmail, SendEmailError } from './executors/send-email.executor';
+import { executeSendSlack, SlackDeliveryError } from './executors/send-slack.executor';
 import { executeTransform, InvalidTransformInputError } from './executors/transform.executor';
 import { validateExecutionGraph } from './graph-validator';
 import { HttpRequestError } from './http/http-request.error';
@@ -63,6 +64,7 @@ function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal:
     case 'manualTrigger':
       return executeManualTrigger(input);
     case 'webhookTrigger':
+    case 'scheduleTrigger':
       return input;
     case 'transform':
       return executeTransform(input, node.data.operation);
@@ -74,6 +76,8 @@ function executeNode(node: EngineWorkflowNode, input: WorkflowJsonValue, signal:
       return executeSaveLead(input, node.data, actions.writeLead, signal, deadline);
     case 'sendEmail':
       return executeSendEmail(input, node.data, node.id, actions.sendEmail, signal, deadline);
+    case 'sendSlack':
+      return executeSendSlack(input, node.data.text, actions.sendSlack, signal);
     case 'mapping': {
       const mapped = mapFields(input, node.data);
       if (!mapped.ok) throw new MappingExecutionError(mapped.error.message);
@@ -125,7 +129,7 @@ async function runNode(
     const error: ExecutionError = cancelled ?? (cause instanceof InvalidTransformInputError
       ? { code: 'INVALID_TRANSFORM_INPUT', message: cause.message }
       : { code: 'NODE_EXECUTION_FAILED', message: cause instanceof HttpRequestError || cause instanceof MappingExecutionError ||
-          cause instanceof SaveLeadError || cause instanceof SendEmailError
+          cause instanceof SaveLeadError || cause instanceof SendEmailError || cause instanceof SlackDeliveryError
         ? cause.message : 'The node could not complete execution.' });
     return failure(cancelled ? 'cancelled' : 'failed', error);
   }
@@ -136,12 +140,27 @@ export function executeWorkflow(graph: unknown, initialInput: unknown = null, op
   return executeGraph(graph, initialInput, options, 'manualTrigger');
 }
 
+export type ScheduleExecutionInput = {
+  triggerType: 'schedule';
+  scheduleId: string;
+  occurrenceId: string;
+  scheduledAt: string;
+  startedAt: string;
+  timezone: string;
+};
+
+export function executeScheduledWorkflow(graph: unknown, input: ScheduleExecutionInput, options: ExecutionOptions) {
+  return executeGraph(graph, input, options, 'scheduleTrigger');
+}
+
 /** Run an event accepted by the webhook verification and delivery store. */
 export async function executeWebhookWorkflow(
   graph: unknown, event: VerifiedWebhookEvent, signal?: AbortSignal,
   writeLead?: WorkflowActions['writeLead'], sendEmail?: WorkflowActions['sendEmail'],
+  sendSlack?: WorkflowActions['sendSlack'],
 ): Promise<ExecutionResult> {
-  const options = { timeoutMs: 5_000, ...(signal && { signal }), ...(writeLead && { writeLead }), ...(sendEmail && { sendEmail }) };
+  const options = { timeoutMs: 5_000, ...(signal && { signal }), ...(writeLead && { writeLead }), ...(sendEmail && { sendEmail }),
+    ...(sendSlack && { sendSlack }) };
   return executeGraph(graph, VerifiedWebhookEvent.executionInput(event), options, 'webhookTrigger');
 }
 

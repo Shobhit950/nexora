@@ -230,7 +230,6 @@ test('returns explicit placeholders and review items for missing endpoint, recip
 
 test('explains unsupported triggers, integrations, and agents', async t => {
   const cases = [
-    ['Run every morning at 9.', 'scheduledTrigger', /scheduled triggers/i],
     ['Connect to my Gmail inbox using OAuth.', 'gmailOAuth', /Gmail OAuth/],
     ['Run an autonomous AI agent.', 'autonomousAgent', /autonomous AI agent/i],
     ['Put the current workflow data into an HTTP POST body.', 'dynamicHttp', /fixed request body/i],
@@ -244,6 +243,29 @@ test('explains unsupported triggers, integrations, and agents', async t => {
     const result = await response.json() as { code: string; error: string };
     assert.equal(result.code, 'UNSUPPORTED_WORKFLOW');
     assert.match(result.error, message);
+  }
+});
+
+test('validates scheduled AI drafts and keeps activation outside the draft', async t => {
+  const data = { mode: 'weekly', time: '09:00', weekday: 'monday', timezone: 'Asia/Kolkata' };
+  const scheduled = { ...trigger, type: 'scheduleTrigger', data };
+  const workflow = { name: 'Monday report', nodes: [scheduled], edges: [] };
+  let reply: unknown = candidate(workflow);
+  mockProvider(t, () => completion(reply));
+  let res = await generate('Run every Monday at 9 AM in Asia/Kolkata.');
+  assert.equal(res.status, 200);
+  const proposal = await res.json();
+  assert.deepEqual(proposal.workflow, workflow);
+  assert.deepEqual(proposal.configurationNeeded.map(({ field }: { field: string }) => field), ['schedule']);
+  for (const invalid of [
+    { ...workflow, enabled: true },
+    { ...workflow, nodes: [{ ...scheduled, data: { ...data, enabled: true } }] },
+    { ...workflow, nodes: [{ ...scheduled, data: { ...data, timezone: '+05:30' } }] },
+    { ...workflow, nodes: [trigger, { ...scheduled, id: 'extra' }] },
+  ]) {
+    reply = candidate(invalid);
+    res = await generate('Run every Monday at 9 AM in Asia/Kolkata.');
+    assert.equal(res.status, 502);
   }
 });
 

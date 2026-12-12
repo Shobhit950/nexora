@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { AxiosError } from 'axios';
-import react from '@vitejs/plugin-react';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
-import { createServer } from 'vite';
+import { createViteTestServer } from './helpers/vite.mjs';
 
-const server = await createServer({
-  configFile: false,
-  plugins: [react()],
-  server: { middlewareMode: true, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await createViteTestServer();
 
 const { WorkflowEditorPage } = await server.ssrLoadModule('/src/pages/WorkflowEditorPage.tsx');
 const { api, login, logout } = await server.ssrLoadModule('/src/auth/api.ts');
@@ -51,7 +45,7 @@ const proposal = {
 const response = (config, data, status = 200) => ({ config, data, status, statusText: '', headers: {} });
 const reject = (config, status, data) => { throw new AxiosError('Mock request failed', 'ERR_BAD_RESPONSE', config, undefined, response(config, data, status)); };
 
-async function mountEditor(t, reply = () => proposal, savedWorkflow = saved) {
+async function mountEditor(t, reply = () => proposal, savedWorkflow = saved, scheduleReply) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost:5173', pretendToBeVisual: true });
   const container = window.document.querySelector('main');
   // JSDOM does not lay out the viewport or apply React Flow's layered styles.
@@ -92,7 +86,12 @@ async function mountEditor(t, reply = () => proposal, savedWorkflow = saved) {
     if (config.url === '/api/auth/logout') return response(config, {});
     if (config.url === '/api/auth/refresh') return reject(config, 401, { error: 'Unauthorized' });
     if (config.url === path && config.method === 'get') return response(config, savedWorkflow);
-    if (config.url === path && config.method === 'patch') return response(config, { ...savedWorkflow, ...JSON.parse(config.data) });
+    if (config.url === path && config.method === 'patch') {
+      const { disableSchedule, ...patch } = JSON.parse(config.data);
+      const updatedAt = savedWorkflow.updatedAt ? new Date(Date.parse(savedWorkflow.updatedAt) + 1).toISOString() : undefined;
+      return response(config, { ...savedWorkflow, ...patch, updatedAt, ...(disableSchedule && { status: 'inactive' }) });
+    }
+    if (config.url === path + '/schedule' && scheduleReply) return response(config, await scheduleReply(config, calls));
     if (config.url === generatePath && config.method === 'post') return response(config, await reply(config));
     assert.fail(`Unexpected API request ${config.method} ${config.url}`);
   };
@@ -139,6 +138,7 @@ async function mountEditor(t, reply = () => proposal, savedWorkflow = saved) {
     dispatchCancel: () => act(() => dialog().dispatchEvent(new window.Event('cancel', { cancelable: true }))),
     dirty: () => container.querySelector('.editor-save-state').dataset.dirty === 'true',
     nodeIds: () => [...container.querySelectorAll('.react-flow__node')].map(node => node.dataset.id).sort(),
+    selectNode: id => act(() => container.querySelector(`.react-flow__node[data-id="${id}"]`).click()),
     resize: width => act(() => { editorWidth = width; measureEditor(); }),
   };
 }
@@ -146,6 +146,53 @@ async function mountEditor(t, reply = () => proposal, savedWorkflow = saved) {
 const draftIds = proposal.workflow.nodes.map(node => node.id).sort();
 const generationCalls = editor => editor.calls.filter(call => call.url === generatePath);
 const workflowWrites = editor => editor.calls.filter(call => call.url.startsWith(path) && call.method !== 'get');
+
+test('an AI schedule save disables existing activation and only the explicit backend response enables it', async t => {
+  const data = { mode: 'weekly', time: '09:00', timezone: 'Asia/Kolkata', weekday: 'monday' };
+  const scheduled = { id: 'scheduled', type: 'scheduleTrigger', position: position(0), data };
+  const draft = {
+    workflow: { name: 'Monday report', nodes: [scheduled], edges: [] },
+    configurationNeeded: [{ nodeId: 'scheduled', field: 'schedule', message: 'Review, save and enable the schedule.' }],
+  };
+  const workflowVersion = '2026-12-11T09:00:00.000Z';
+  const updatedVersion = '2026-12-11T09:00:00.001Z';
+  const existing = { ...saved, updatedAt: workflowVersion, status: 'active', nodes: [{ ...scheduled, id: 'existing' }] };
+  const nextRunAt = '2026-12-14T03:30:00.000Z';
+  const lastRunAt = '2026-12-07T03:30:00.000Z';
+  const disabled = { scheduleId: 'schedule-id', state: 'disabled', activationEnabled: false,
+    enabled: false, reason: null, timezone: 'Asia/Kolkata', nextRunAt: null, lastRunAt, workflowStatus: 'inactive' };
+  const enabled = { ...disabled, state: 'enabled', activationEnabled: true, enabled: true, nextRunAt, workflowStatus: 'active' };
+  const pending = Promise.withResolvers();
+  const editor = await mountEditor(t, () => draft, existing, (request, all) => {
+    if (request.method === 'get') return all.some(call => call.method === 'patch') ? disabled : enabled;
+    const body = JSON.parse(request.data);
+    if (!body.enabled) return disabled;
+    assert.deepEqual(body, { enabled: true, workflowVersion: updatedVersion });
+    return pending.promise;
+  });
+
+  await editor.open();
+  await editor.generate('Run a report every Monday at 9 AM in Asia/Kolkata.');
+  await editor.click('Apply to Editor', editor.dialog());
+  assert.deepEqual(workflowWrites(editor), []);
+  await editor.selectNode('scheduled');
+  assert.ok(editor.button('Scheduled runs only').disabled);
+  await editor.click('Save workflow');
+  const [write] = workflowWrites(editor);
+  assert.equal(write.method, 'patch');
+  assert.deepEqual(JSON.parse(write.data), { nodes: [scheduled], edges: [], disableSchedule: true });
+  assert.equal(editor.container.querySelector('.editor-schedule-status [role="status"]').textContent, 'Disabled');
+  assert.equal(editor.container.querySelector('.editor-schedule-status time').dateTime, lastRunAt);
+  await editor.click('Enable schedule');
+  assert.ok(editor.button('Updating…').disabled);
+  assert.equal(editor.container.querySelector('.editor-schedule-status [role="status"]').textContent, 'Disabled');
+  await act(async () => pending.resolve(enabled));
+  assert.equal(editor.container.querySelector('.editor-schedule-status [role="status"]').textContent, 'Enabled');
+  assert.equal(editor.container.querySelector('.editor-schedule-status time').dateTime, nextRunAt);
+  await editor.click('Disable schedule');
+  assert.equal(editor.container.querySelector('.editor-schedule-status [role="status"]').textContent, 'Disabled');
+  assert.equal(editor.container.querySelector('.editor-schedule-status time').dateTime, lastRunAt);
+});
 
 test('opens the AI dialog, validates the prompt limit and closes without changing the canvas', async t => {
   const editor = await mountEditor(t);

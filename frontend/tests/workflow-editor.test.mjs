@@ -1,23 +1,19 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
-import react from '@vitejs/plugin-react';
+import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
-import { createServer } from 'vite';
+import { createViteTestServer } from './helpers/vite.mjs';
 
-const server = await createServer({
-  configFile: false,
-  plugins: [react()],
-  server: { middlewareMode: true, ws: false, watch: null },
-});
-after(() => server.close());
+const server = await createViteTestServer();
 
 const folder = '/src/components/workflow-editor/';
-const { createNode, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
+const { createNode, describeInvalidWorkflowFields, graphDraft, graphSignature, hydrateGraph, nodeCatalog, prepareGraph } = await server.ssrLoadModule(folder + 'graph.ts');
 const { emailSettingsErrors } = await server.ssrLoadModule(folder + 'sendEmailDraft.ts');
 const { graphHistoryReducer } = await server.ssrLoadModule(folder + 'useGraphHistory.ts');
 const { NodeInspector } = await server.ssrLoadModule(folder + 'WorkflowPanels.tsx');
 const { InspectorTabs } = await server.ssrLoadModule(folder + 'EditorDock.tsx');
+const { tallyReceiverUrl, tallySettingsError } = await server.ssrLoadModule(folder + 'tallyWebhookDraft.ts');
+const { api } = await server.ssrLoadModule('/src/auth/api.ts');
 
 const data = { recipientPath: 'contact.email', subject: 'Hi {{contact.name}}', text: 'Lead {{saveLead.id}}\nThanks!' };
 
@@ -26,6 +22,69 @@ function emailGraph() {
   const send = createNode('sendEmail', { x: 200, y: 0 });
   return { nodes: [trigger, { ...send, data }], edges: [{ id: 'send', source: trigger.id, target: send.id }] };
 }
+
+test('Condition settings identify invalid operators and quoted numeric thresholds before save', () => {
+  const trigger = createNode('manualTrigger', { x: 0, y: 0 });
+  const condition = createNode('condition', { x: 200, y: 0 });
+  const graph = { nodes: [trigger, condition], edges: [{ id: 'condition', source: trigger.id, target: condition.id }] };
+  condition.data.json = JSON.stringify({ field: 'budget', operator: 'greaterThan', value: '50000' });
+  assert.match(prepareGraph(graphDraft(graph)).error, /JSON number.*without quotes/i);
+  condition.data.json = JSON.stringify({ field: 'budget', operator: '>', value: 50000 });
+  assert.match(prepareGraph(graphDraft(graph)).error, /supported operator/);
+  condition.data.json = JSON.stringify({ field: 'budget', operator: 'greaterThan', value: 50000 });
+  const saved = prepareGraph(graphDraft(graph)).graph;
+  assert.equal(saved.nodes[1].data.value, 50000);
+  assert.equal(describeInvalidWorkflowFields(['nodes.1.data.value'], saved.nodes),
+    'Check the comparison value on Condition (Node 2).');
+});
+test('Send Slack Message settings serialize as text without connection credentials', () => {
+  const trigger = createNode('manualTrigger', { x: 0, y: 0 });
+  const slack = createNode('sendSlack', { x: 200, y: 0 });
+  const graph = { nodes: [trigger, slack], edges: [{ id: 'post', source: trigger.id, target: slack.id }] };
+  assert.equal(nodeCatalog.sendSlack.label, 'Send Slack Message');
+  assert.match(prepareGraph(graphDraft(graph)).error, /Slack message/);
+  slack.data.text = 'New lead {{customer.name}}';
+  const saved = prepareGraph(graphDraft(graph)).graph;
+  assert.deepEqual(saved.nodes[1].data, { text: 'New lead {{customer.name}}' });
+  assert.deepEqual(prepareGraph(graphDraft(hydrateGraph(saved))).graph, saved);
+  slack.data.text = 'https://hooks.slack.com/services/T00000000/B00000000/mock_only_webhook_token';
+  assert.match(prepareGraph(graphDraft(graph)).error, /credentials/i);
+});
+
+test('Schedule Trigger round-trips interval, daily and weekly settings without activation state', () => {
+  const trigger = createNode('scheduleTrigger', { x: 0, y: 0 });
+  for (const [data, config] of [
+    [{ mode: 'interval', unit: 'hours', every: '02' }, { mode: 'interval', every: 2, unit: 'hours' }],
+    [{ mode: 'daily', time: '00:00', timezone: 'America/New_York' }, { mode: 'daily', time: '00:00', timezone: 'America/New_York' }],
+    [{ mode: 'weekly', time: '09:00', timezone: 'Asia/Kolkata', weekday: 'monday' },
+      { mode: 'weekly', time: '09:00', timezone: 'Asia/Kolkata', weekday: 'monday' }],
+  ]) {
+    const graph = { nodes: [{ ...trigger, data }], edges: [] };
+    const saved = prepareGraph(graphDraft(graph)).graph;
+    assert.deepEqual(saved.nodes[0].data, config);
+    assert.deepEqual(prepareGraph(graphDraft(hydrateGraph(saved))).graph, saved);
+    assert.equal(graphSignature(graphDraft(hydrateGraph(saved))), graphSignature(graphDraft(graph)));
+  }
+});
+
+test('the editor blocks invalid schedules, mixed triggers and disconnected scheduled graphs', () => {
+  const trigger = createNode('scheduleTrigger', { x: 0, y: 0 });
+  for (const [data, pattern] of [
+    [{ mode: 'interval', unit: 'hours', every: '0' }, /whole number/],
+    [{ mode: 'interval', unit: 'hours', every: '169' }, /168/],
+    [{ mode: 'interval', unit: 'seconds', every: '7' }, /minutes or hours/],
+    [{ mode: 'daily', time: '24:00', timezone: 'UTC' }, /HH:mm/],
+    [{ mode: 'daily', time: '09:00', timezone: '+05:30' }, /IANA timezone/],
+    [{ mode: 'weekly', time: '09:00', timezone: 'UTC', weekday: 'someday' }, /weekday/],
+  ]) {
+    const graph = { nodes: [{ ...trigger, data }], edges: [] };
+    assert.match(prepareGraph(graphDraft(graph)).error, pattern);
+  }
+  for (const [kind, pattern] of [['manualTrigger', /one trigger/], ['webhookTrigger', /one trigger/], ['delay', /Connect every node/]]) {
+    const graph = { nodes: [trigger, createNode(kind, { x: 200, y: 0 })], edges: [] };
+    assert.match(prepareGraph(graphDraft(graph)).error, pattern);
+  }
+});
 
 test('Send Email palette node validates settings and round-trips through saved workflow JSON', () => {
   assert.equal(nodeCatalog.sendEmail.label, 'Send Email');
@@ -74,8 +133,8 @@ test('grouped Send Email settings edits undo and redo together', () => {
 });
 
 async function mountInspector(t, graph) {
-  const { window } = new JSDOM('<main></main>');
-  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const { window } = new JSDOM('<main></main>', { url: 'http://localhost:5173' });
+  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
   Object.assign(globalThis, globals);
   const { createRoot } = await import('react-dom/client');
   const container = window.document.querySelector('main');
@@ -114,6 +173,69 @@ async function mountInspector(t, graph) {
 const emailLabels = ['Recipient mode', 'Recipient source path', 'Subject template', 'Plain-text body template'];
 const leadLabels = ['Name source path', 'Email source path', 'Budget source path'];
 const settingLabels = container => [...container.querySelectorAll('.editor-inspector .editor-field > label')].map(label => label.textContent);
+
+const tallyConfig = {
+  formId: 'TestForm',
+  mappings: {
+    name: { by: 'label', value: 'Full Name' }, email: { by: 'key', value: 'question_Email' },
+    budget: { by: 'label', value: 'Project Budget (INR)' },
+  },
+};
+
+test('Tally setup validates distinct exact selectors, signing secret, and public origin', () => {
+  const receiverPath = '/api/webhooks/receiver';
+  assert.equal(tallyReceiverUrl('https://demo.example.test', receiverPath), 'https://demo.example.test' + receiverPath);
+  for (const origin of ['http://demo.example.test', 'https://demo.example.test/api', 'https://secret@demo.example.test']) {
+    assert.equal(tallyReceiverUrl(origin, receiverPath), undefined);
+  }
+  assert.match(tallySettingsError(tallyConfig, '', false), /signing secret/);
+  assert.equal(tallySettingsError(tallyConfig, '', true), undefined);
+  assert.match(tallySettingsError({
+    ...tallyConfig, mappings: { ...tallyConfig.mappings, budget: tallyConfig.mappings.name },
+  }, '', true), /different Tally question/);
+});
+
+test('the webhook inspector loads Tally settings, locks provider and protects secret editing while enabled', async t => {
+  const trigger = createNode('webhookTrigger', { x: 0, y: 0 });
+  const registration = {
+    id: 'registration', provider: 'tally', tallyConfig, maxBodyBytes: 16384, enabled: true, keys: [],
+    receiverPath: '/api/webhooks/registration', eventType: 'tally.lead.submitted',
+    publicWebhookOrigin: 'https://api.example.test',
+    fields: { name: 'string', email: 'string', budget: 'number' },
+  };
+  const patches = [];
+  t.mock.property(api.defaults, 'adapter', async config => {
+    if (config.method === 'patch') {
+      const patch = JSON.parse(config.data);
+      patches.push(patch);
+      if (typeof patch.enabled === 'boolean') registration.enabled = patch.enabled;
+    }
+    const data = config.url.endsWith('/webhook-registrations') ? { items: [registration] } : registration;
+    return { data, status: 200, statusText: 'OK', headers: {}, config };
+  });
+  const { container, select, edit } = await mountInspector(t, { nodes: [trigger], edges: [] });
+  await select(trigger.id);
+  const button = text => [...container.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+  assert.equal(button('Tally Forms').disabled, true);
+  assert.equal(container.querySelector('input[type="password"]').value, '');
+  assert.equal(container.querySelector('input[type="password"]').disabled, true);
+  assert.equal(button('Save Tally settings').disabled, true);
+  assert.equal(container.querySelector('.editor-webhook-url code').textContent, 'https://api.example.test/api/webhooks/registration');
+  assert.ok(!settingLabels(container).includes('Required data fields'));
+  await edit(container.querySelector('input[type="url"]'), 'https://demo.example.test');
+  assert.match(container.querySelector('.editor-webhook-url').textContent, /https:\/\/demo\.example\.test\/api\/webhooks\/registration/);
+  await act(async () => { button('Disable').click(); });
+  const password = container.querySelector('input[type="password"]');
+  assert.equal(password.disabled, false);
+  await edit(password, 'fixture-replacement-secret');
+  await act(async () => { button('Save Tally settings').click(); });
+  assert.equal(password.value, '');
+  await act(async () => { button('Enable').click(); });
+  assert.equal(button('Save Tally settings').disabled, true);
+  assert.deepEqual(patches, [
+    { enabled: false }, { tallyConfig, maxBodyBytes: 16384, signingSecret: 'fixture-replacement-secret' }, { enabled: true },
+  ]);
+});
 
 test('the mounted inspector shows one set of fields for the current selection', async t => {
   const warnings = [];

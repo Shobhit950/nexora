@@ -4,6 +4,7 @@ import { init, use as registerCharts, type EChartsType } from 'echarts/core';
 import { UniversalTransition } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useColorMode } from '../../preferences/preferences';
 import { buildExecutionChart, type ExecutionCanvasProps } from './executionChartOptions';
 
 registerCharts([LineChart, BarChart, GridComponent, CanvasRenderer, UniversalTransition]);
@@ -11,11 +12,12 @@ registerCharts([LineChart, BarChart, GridComponent, CanvasRenderer, UniversalTra
 export function ExecutionCanvas({
   dataset, visible, mode, visibility, emphasis, maximum, reducedMotion, directManipulation,
 }: ExecutionCanvasProps) {
+  const colorMode = useColorMode();
   const element = useRef<HTMLDivElement>(null);
   const instance = useRef<EChartsType | null>(null);
   const option = useMemo(() => buildExecutionChart({
     dataset, visible, mode, visibility, emphasis, maximum, reducedMotion, directManipulation,
-  }), [dataset, visible, mode, visibility, emphasis, maximum, reducedMotion, directManipulation]);
+  }, colorMode), [dataset, visible, mode, visibility, emphasis, maximum, reducedMotion, directManipulation, colorMode]);
 
   useLayoutEffect(() => {
     const node = element.current!;

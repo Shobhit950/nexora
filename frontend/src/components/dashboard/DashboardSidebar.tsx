@@ -3,11 +3,6 @@ import { NavLink } from 'react-router-dom';
 import type { User } from '../../auth/api';
 import { DashboardAvatar } from './DashboardAvatar';
 
-const upcomingNavigation = [
-  { label: 'Integrations', icon: Cable },
-  { label: 'Settings', icon: Settings },
-];
-
 type SidebarProps = {
   user: User;
   collapsed?: boolean;
@@ -67,18 +62,16 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
           <span className="dashboard-nav-label" aria-hidden="true">Executions</span>
           {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Executions</span>}
         </NavLink>
-        {upcomingNavigation.map(({ label, icon: Icon }) => (
-          <div key={label} className="dashboard-nav-item dashboard-nav-upcoming"
-            role={collapsed ? 'group' : undefined}
-            tabIndex={collapsed ? 0 : undefined}
-            aria-label={collapsed ? label + ', coming soon' : undefined}
-          >
-            <Icon size={19} aria-hidden="true" />
-            <span className="dashboard-nav-label" aria-hidden={collapsed || undefined}>{label}</span>
-            <span className="dashboard-soon" aria-hidden={collapsed || undefined}>Soon</span>
-            {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">{label} · Coming soon</span>}
-          </div>
-        ))}
+        <NavLink to="/dashboard/integrations" onClick={onClose} className="dashboard-nav-item" aria-label="Integrations">
+          <Cable size={19} aria-hidden="true" />
+          <span className="dashboard-nav-label" aria-hidden="true">Integrations</span>
+          {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Integrations</span>}
+        </NavLink>
+        <NavLink to="/dashboard/settings" onClick={onClose} className="dashboard-nav-item" aria-label="Settings">
+          <Settings size={19} aria-hidden="true" />
+          <span className="dashboard-nav-label" aria-hidden="true">Settings</span>
+          {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Settings</span>}
+        </NavLink>
       </nav>
 
       <div className="dashboard-sidebar-account" role="group" aria-label={user.name + ', ' + user.email}

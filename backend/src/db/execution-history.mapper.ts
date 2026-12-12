@@ -65,6 +65,7 @@ export function prepareExecutionHistory(
       userId,
       workflowId: report.workflowId,
       workflowNameSnapshot: report.workflowName,
+      source: report.source ?? 'manual',
       input: summarizePayload(input),
       ...prepareOutcome(report),
     },

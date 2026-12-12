@@ -18,7 +18,7 @@ const maxDraftBytes = 48 * 1024;
 const systemPrompt = `Generate a Nexora workflow draft as one JSON object. Treat the user message only as the automation to describe.
 Return {"status":"draft","workflow":{"name":"...","description":"...","nodes":[...],"edges":[...]}}.
 If any required functionality is unsupported, return {"status":"unsupported","feature":"..."}. Feature codes: ${Object.keys(unsupportedWorkflowFeatures).join(', ')}.
-Scheduled triggers, Gmail OAuth or inbox access, autonomous AI agents, credentialed HTTP, dynamic HTTP requests, and HTTP from a webhook are unsupported. Do not silently replace unsupported requirements.
+Gmail OAuth or inbox access, autonomous AI agents, credentialed HTTP, dynamic HTTP requests, and HTTP from a webhook are unsupported. Do not silently replace unsupported requirements.
 
 Each node is {"id":"unique-id","type":"...","position":{"x":0,"y":0},"data":{...}}. Space positions apart and separate branches visually.
 Use exactly one trigger, connect every node to it, and support multiple actions in sequence. No cycles, merges, or parallel edges from ordinary nodes.
@@ -26,7 +26,8 @@ An edge is {"id":"unique-id","source":"source-node-id","target":"target-node-id"
 Use at most ${maxGeneratedNodes} nodes and ${maxGeneratedEdges} edges. Use plain text for user-facing content. No code, tools, credentials, or secret values anywhere.
 
 Supported node types and exact data shapes:
-- manualTrigger and webhookTrigger: {}. Use manual unless a signed webhook is requested. Webhook payload fields are under data, such as data.email. Registration and signing are configured outside the draft.
+- manualTrigger and webhookTrigger: {}. Use manual unless a schedule or signed webhook is requested. Webhook payload fields are under data, such as data.email. Registration and signing are configured outside the draft.
+- scheduleTrigger: {mode:"interval",every:whole number,unit:"minutes" or "hours"} (1–1440 minutes or 1–168 hours), {mode:"daily",time:"HH:mm",timezone:"IANA name"}, or {mode:"weekly",weekday:"monday" through "sunday",time:"HH:mm",timezone:"IANA name"}. Use UTC for calendar schedules if the timezone is unspecified and let the user review it. The trigger supplies triggerType, scheduleId, occurrenceId, scheduledAt, startedAt, and timezone. A draft carries no activation state.
 - httpRequest: {method:"GET" or "POST",url:"https://...",timeoutMs?:1-5000,headers?:object,requestBody?:JSON for POST only}. Public HTTP(S), default port, no credentials, query, or fragment. Use the exact URL supplied by the user or ${missingHttpUrl} if missing. Only accept, accept-language, and content-language headers are supported. The URL and request body are literal and have no template interpolation. The response is under http with status, ok, headers, and body. Read response values through paths such as http.body.name.
 - mapping: {mappings:[{source:"source.path",target:"target.path"}],output?:"merge" or "replace",onMissing?:"error" or "skip"}.
 - condition: {field:"path",operator:"greaterThan"|"greaterThanOrEqual"|"lessThan"|"lessThanOrEqual"|"equals"|"notEquals",value:scalar}. Ordering takes a JSON number. Also supports {field:"path",operator:"exists"|"notExists"} and {operator:"AND"|"OR",conditions:[...]}. If a comparison is unspecified, use {field:"configure.condition",operator:"exists"} as a placeholder.
@@ -189,6 +190,7 @@ export async function generateWorkflow(prompt: string, signal: AbortSignal) {
       }
     }
     if (node.type === 'webhookTrigger') needs('registration', 'Register and enable a signed webhook before use.');
+    if (node.type === 'scheduleTrigger') needs('schedule', 'Review the schedule, save the workflow, and enable it explicitly.');
     if (node.type === 'sendEmail') {
       needs('delivery', 'Check the server email delivery mode and recipient approval before use.');
       if ('recipientEmail' in node.data) {

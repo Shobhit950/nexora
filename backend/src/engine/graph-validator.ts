@@ -66,9 +66,8 @@ export function validateExecutionGraph(
       ...(nodeId !== undefined && { nodeId }), ...(edgeId !== undefined && { edgeId }),
     });
   }
-  const triggerName = triggerType === 'manualTrigger' ? 'manual' : 'webhook';
   if (firstStep.kind !== 'node' || firstStep.nodeType !== triggerType) {
-    return invalid({ code: 'TRIGGER_COUNT', message: `Exactly one ${triggerName} trigger is required.` });
+    return invalid({ code: 'TRIGGER_COUNT', message: `Exactly one ${triggerType.replace('Trigger', '')} trigger is required.` });
   }
   return { valid: true, firstStep, nodeById: new Map(parsed.data.nodes.map(node => [node.id, node])) };
 }
