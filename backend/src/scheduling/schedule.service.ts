@@ -40,10 +40,15 @@ export async function getWorkflowSchedule(userId: string, workflowId: string) {
 }
 
 export async function databaseNow(tx: ExecutionTransaction): Promise<Date> {
-  const result = await tx.execute<{ now: Date }>(sql`select clock_timestamp() as now`);
-  const now = result.rows[0]?.now;
-  if (!now) throw new Error('Database did not return the scheduling time.');
-  return now;
+  // Raw Drizzle queries return PostgreSQL timestamps as strings. Request epoch milliseconds explicitly.
+  const result = await tx.execute<{ now_ms: number }>(
+    sql`select (extract(epoch from clock_timestamp()) * 1000)::double precision as now_ms`,
+  );
+  const milliseconds = result.rows[0]?.now_ms;
+  if (typeof milliseconds !== 'number' || !Number.isFinite(milliseconds)) {
+    throw new Error('Database did not return the scheduling time.');
+  }
+  return new Date(milliseconds);
 }
 
 export async function abandonPendingClaim(tx: ExecutionTransaction, scheduleId: string) {

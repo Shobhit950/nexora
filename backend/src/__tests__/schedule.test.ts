@@ -58,7 +58,7 @@ const scheduleRecord = {
 
 test('activation uses the saved graph version, creates persistent state, and calculates the first occurrence', async t => {
   const calls = mockTransaction(t, [
-    [{ id: workflowRecord.userId }], [workflowRecord], [], [{ count: 0 }], { rows: [{ now: lifecycleTime }] },
+    [{ id: workflowRecord.userId }], [workflowRecord], [], [{ count: 0 }], { rows: [{ now_ms: lifecycleTime.getTime() }] },
     [scheduleRecord], [],
   ]);
   const status = await setWorkflowSchedule(workflowRecord.userId, workflowRecord.id,
@@ -74,7 +74,7 @@ test('activation uses the saved graph version, creates persistent state, and cal
 
 test('deactivation clears the next occurrence and abandons claims without touching running work', async t => {
   const calls = mockTransaction(t, [
-    [{ ...workflowRecord, status: 'active' }], [scheduleRecord], { rows: [{ now: lifecycleTime }] },
+    [{ ...workflowRecord, status: 'active' }], [scheduleRecord], { rows: [{ now_ms: lifecycleTime.getTime() }] },
     [{ ...scheduleRecord, enabled: false, nextRunAt: null }], [], [],
   ]);
   const status = await setWorkflowSchedule(workflowRecord.userId, workflowRecord.id, { enabled: false });
