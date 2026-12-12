@@ -110,9 +110,10 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
     : <p className="editor-panel-hint" role="status">Loading webhook settings…</p>;
 
   const apiOrigin = new URL(api.defaults.baseURL || '/', location.origin).origin;
+  const receiverOrigin = registration?.publicWebhookOrigin || apiOrigin;
   const url = registration && (isTally
-    ? tallyReceiverUrl(publicOrigin.trim() || apiOrigin, registration.receiverPath)
-    : new URL(registration.receiverPath, apiOrigin).href);
+    ? tallyReceiverUrl(publicOrigin.trim() || receiverOrigin, registration.receiverPath)
+    : new URL(registration.receiverPath, receiverOrigin).href);
   return (
     <section className="editor-webhook" aria-label="Webhook registration">
       <strong>{registration ? registration.enabled ? 'Webhook enabled' : 'Webhook disabled' : 'Webhook unregistered'}</strong>
@@ -122,11 +123,12 @@ export function WebhookSettings({ workflowId, dirty }: { workflowId: string; dir
       {registration && <p className="editor-panel-hint">To change provider, create a new registration after deleting this one.</p>}
       {isTally && registration && <div className="editor-field">
         <label htmlFor={id + '-public-origin'}>Public HTTPS origin</label>
-        <input id={id + '-public-origin'} type="url" value={publicOrigin} maxLength={256}
+        <input id={id + '-public-origin'} type="url" value={publicOrigin} placeholder={registration.publicWebhookOrigin} maxLength={256}
           aria-invalid={Boolean(publicOrigin && !url)} onChange={event => setPublicOrigin(event.target.value)} />
         <p className={publicOrigin && !url ? 'editor-field-error' : 'editor-panel-hint'}>
           {publicOrigin && !url ? 'Enter an HTTPS origin without a path, query, or credentials.'
-            : 'Enter your restricted tunnel origin to build the URL for Tally.'}
+            : registration.publicWebhookOrigin ? 'Uses the configured backend origin unless you enter another HTTPS origin.'
+              : 'Enter the public backend origin or a restricted local tunnel origin.'}
         </p>
       </div>}
       {url && <div className="editor-webhook-url"><code>{url}</code><Copy value={url} label="URL" /></div>}

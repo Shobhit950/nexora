@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!drizzle.config.ts
+!src/
+!src/**
+!drizzle/
+!drizzle/**
+**/.env*
+**/.npmrc
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.log
+**/*.db
+**/*.sqlite*

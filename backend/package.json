@@ -13,7 +13,7 @@
     "engine:http-demo": "npm run build && node --test --test-name-pattern=\"offline demo\" dist/engine/__tests__/http-request.test.js",
     "engine:http-demo:live": "npm run build && node dist/engine/examples/http-request.demo.js",
     "mapping:demo": "npm run build && node dist/mapping/examples/mapping.demo.js",
-    "start": "tsx dist/server.js",
+    "start": "node dist/server.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate"
   },

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../config/db';
+import { publicWebhookOrigin } from '../config/env';
 import { webhookRegistrations as registrations, webhookSigningKeys as keys, workflows } from '../db/schema';
 import { validateExecutionGraph } from '../engine/graph-validator';
 import type { ExecutionTransaction } from '../services/execution-history.service';
@@ -50,7 +51,7 @@ function requireEncryptionKey() {
 
 function metadata(row: typeof registrations.$inferSelect) {
   const { revision: _revision, userId: _userId, ...safe } = row;
-  return { ...safe, receiverPath: '/api/webhooks/' + row.id };
+  return { ...safe, receiverPath: '/api/webhooks/' + row.id, ...(publicWebhookOrigin && { publicWebhookOrigin }) };
 }
 
 async function addKey(

@@ -1,5 +1,5 @@
 import type { CookieOptions, Request, Response } from 'express';
-import { frontendOrigin, isProduction } from '../config/env';
+import { isProduction } from '../config/env';
 import type { AuthLocals } from '../middleware/require-auth';
 import { signAccessToken } from '../services/access-token.service';
 import { DuplicateEmailError, findUserById, login, signup } from '../services/auth.service';
@@ -22,11 +22,6 @@ function clearLegacyRefreshCookie(res: Response) {
 function setRefreshCookie(res: Response, token: string, expiresAt: Date) {
   res.cookie(refreshCookieName, token, { ...refreshCookieOptions, expires: expiresAt });
   clearLegacyRefreshCookie(res);
-}
-
-function isTrustedAuthOrigin(req: Request) {
-  const origin = req.get('Origin');
-  return origin === undefined || origin === frontendOrigin;
 }
 
 export async function signupController(req: Request, res: Response) {
@@ -93,11 +88,6 @@ export async function meController(_req: Request, res: Response<unknown, AuthLoc
 }
 
 export async function refreshController(req: Request, res: Response) {
-  if (!isTrustedAuthOrigin(req)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return;
-  }
-
   try {
     const session = await rotateSession(req.cookies?.[refreshCookieName]);
     if (!session) {
@@ -115,11 +105,6 @@ export async function refreshController(req: Request, res: Response) {
 }
 
 export async function logoutController(req: Request, res: Response) {
-  if (!isTrustedAuthOrigin(req)) {
-    res.status(403).json({ error: 'Forbidden' });
-    return;
-  }
-
   try {
     await revokeSession(req.cookies?.[refreshCookieName]);
     res.clearCookie(refreshCookieName, refreshCookieOptions);

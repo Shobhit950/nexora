@@ -200,6 +200,7 @@ test('the webhook inspector loads Tally settings, locks provider and protects se
   const registration = {
     id: 'registration', provider: 'tally', tallyConfig, maxBodyBytes: 16384, enabled: true, keys: [],
     receiverPath: '/api/webhooks/registration', eventType: 'tally.lead.submitted',
+    publicWebhookOrigin: 'https://api.example.test',
     fields: { name: 'string', email: 'string', budget: 'number' },
   };
   const patches = [];
@@ -219,6 +220,7 @@ test('the webhook inspector loads Tally settings, locks provider and protects se
   assert.equal(container.querySelector('input[type="password"]').value, '');
   assert.equal(container.querySelector('input[type="password"]').disabled, true);
   assert.equal(button('Save Tally settings').disabled, true);
+  assert.equal(container.querySelector('.editor-webhook-url code').textContent, 'https://api.example.test/api/webhooks/registration');
   assert.ok(!settingLabels(container).includes('Required data fields'));
   await edit(container.querySelector('input[type="url"]'), 'https://demo.example.test');
   assert.match(container.querySelector('.editor-webhook-url').textContent, /https:\/\/demo\.example\.test\/api\/webhooks\/registration/);

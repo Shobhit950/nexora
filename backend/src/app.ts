@@ -12,14 +12,21 @@ import { webhookReceiverRouter, webhookRegistrationsRouter } from './routes/webh
 
 const app = express();
 
-app.use(cors({ origin: frontendOrigin || false, credentials: true }));
+app.use(cors({
+  origin: (origin, done) => done(null, origin !== undefined && origin === frontendOrigin),
+  credentials: true,
+}));
 app.use('/api/ai', aiRouter);
 app.use('/api/integrations/slack', slackRouter);
 app.use('/api/workflows', workflowRouter);
 app.use('/api/executions', executionHistoryRouter);
 app.use('/api/webhooks', webhookReceiverRouter);
 app.use('/api/webhook-registrations', webhookRegistrationsRouter);
-app.use(express.json());
+
+app.use(['/api/health', '/api/db-health'], (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok' });

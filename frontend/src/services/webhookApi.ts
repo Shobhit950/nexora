@@ -8,6 +8,7 @@ export type TallyFieldSelector = { by: 'key' | 'label'; value: string };
 export type TallyWebhookConfig = { formId: string; mappings: Record<TallyField, TallyFieldSelector> };
 type Metadata = WebhookPolicy & {
   id: string; enabled: boolean; receiverPath: string; workflowId: string;
+  publicWebhookOrigin?: string;
   provider: WebhookProvider; tallyConfig: TallyWebhookConfig | null;
 };
 export type Registration = Metadata & {
