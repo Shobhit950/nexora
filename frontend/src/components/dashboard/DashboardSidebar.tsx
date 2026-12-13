@@ -1,16 +1,16 @@
 import { Cable, Hexagon, History, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Settings, Workflow, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import type { User } from '../../auth/api';
 import { DashboardAvatar } from './DashboardAvatar';
 
-type SidebarProps = {
-  user: User;
+type SidebarProps = ({ user: User; demoNavigation?: never } | { user?: never; demoNavigation: ReactNode }) & {
   collapsed?: boolean;
   onToggle?: () => void;
   onClose?: () => void;
 };
 
-export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }: SidebarProps) {
+export function DashboardSidebar({ user, demoNavigation, collapsed = false, onToggle, onClose }: SidebarProps) {
   return (
     <div className="dashboard-sidebar-content" data-compact={collapsed}>
       <div className="dashboard-brand-row">
@@ -40,7 +40,7 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
         )}
       </div>
 
-      <nav className="dashboard-nav" aria-label="Workspace">
+      {demoNavigation ?? <nav className="dashboard-nav" aria-label="Workspace">
         <NavLink
           to="/dashboard"
           end
@@ -72,9 +72,9 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
           <span className="dashboard-nav-label" aria-hidden="true">Settings</span>
           {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">Settings</span>}
         </NavLink>
-      </nav>
+      </nav>}
 
-      <div className="dashboard-sidebar-account" role="group" aria-label={user.name + ', ' + user.email}
+      {user && <div className="dashboard-sidebar-account" role="group" aria-label={user.name + ', ' + user.email}
         tabIndex={collapsed ? 0 : undefined}
       >
         <DashboardAvatar name={user.name} />
@@ -83,7 +83,7 @@ export function DashboardSidebar({ user, collapsed = false, onToggle, onClose }:
           <span>{user.email}</span>
         </div>
         {collapsed && <span className="dashboard-sidebar-tip" aria-hidden="true">{user.name} · {user.email}</span>}
-      </div>
+      </div>}
     </div>
   );
 }

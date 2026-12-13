@@ -4,16 +4,13 @@ import { createBrowserRouter } from 'react-router-dom';
 import { RouterProvider } from 'react-router/dom';
 import '@fontsource-variable/manrope';
 import '@fontsource-variable/space-grotesk';
-import { AuthProvider } from './auth/AuthProvider';
-import { appRoutes } from './routes/appRoutes';
+import { browserRoutes } from './routes/appRoutes';
 import './styles.css';
 
-const router = createBrowserRouter(appRoutes);
+const router = createBrowserRouter(browserRoutes);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AuthProvider>
-      <RouterProvider router={router} />
-    </AuthProvider>
+    <RouterProvider router={router} />
   </StrictMode>,
 );

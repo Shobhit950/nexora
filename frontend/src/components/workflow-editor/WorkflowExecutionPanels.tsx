@@ -5,8 +5,9 @@ import type { RunError, RunNodeResult, RunStatus, WorkflowJson } from '../../ser
 import { nodeCatalog } from './graph';
 import { copyRunJson, parseRunInput, runDuration, runStatusLabel, runTime, shortRunTime, type ExecutionPanelState } from './executionPresentation';
 
-export function WorkflowRunDialog({ text, dirty, saving, saveError, onTextChange, onCancel, onRun }: {
+export function WorkflowRunDialog({ text, dirty, saving, saveError, simulated = false, onTextChange, onCancel, onRun }: {
   text: string;
+  simulated?: boolean;
   dirty: boolean;
   saving: boolean;
   saveError: string;
@@ -45,10 +46,10 @@ export function WorkflowRunDialog({ text, dirty, saving, saveError, onTextChange
           onRun(result.input);
         }}>
         <header className="editor-run-header">
-          <div><h2 id={id + '-title'}>Run workflow</h2><p>Set the input for this execution.</p></div>
+          <div><h2 id={id + '-title'}>{simulated ? 'Simulate workflow' : 'Run workflow'}</h2><p>{simulated ? 'Edit the sample JSON and run it in this browser.' : 'Set the input for this execution.'}</p></div>
           <button type="button" className="editor-button editor-run-icon" aria-label="Close run input" disabled={saving} onClick={onCancel}><X size={18} aria-hidden="true" /></button>
         </header>
-        {dirty && <p className="editor-run-warning"><CircleAlert size={17} aria-hidden="true" />
+        {dirty && !simulated && <p className="editor-run-warning"><CircleAlert size={17} aria-hidden="true" />
           You have unsaved canvas changes. Save them before running this workflow.</p>}
         <div className="editor-run-field">
           <label htmlFor={id + '-input'}>JSON input</label>
@@ -64,7 +65,7 @@ export function WorkflowRunDialog({ text, dirty, saving, saveError, onTextChange
           <button type="button" className="editor-button" onClick={onCancel} disabled={saving}>Cancel</button>
           <button type="submit" className="editor-button editor-run-primary" disabled={saving}>
             {saving ? <LoaderCircle className="spinner" size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
-            {saving ? 'Saving…' : dirty ? 'Save and Run' : 'Run Workflow'}
+            {simulated ? 'Run simulation' : saving ? 'Saving…' : dirty ? 'Save and Run' : 'Run Workflow'}
           </button>
         </footer>
       </motion.form>
@@ -183,7 +184,8 @@ function NodeResult({ node, id }: { node: RunNodeResult; id: string }) {
   );
 }
 
-export function WorkflowExecutionInspector({ state, workflowName, graphChanged, inspectTarget, active, unexecuted }: {
+export function WorkflowExecutionInspector({ state, workflowName, graphChanged, inspectTarget, active, unexecuted, simulated = false }: {
+  simulated?: boolean;
   state: ExecutionPanelState | undefined;
   workflowName: string;
   graphChanged: boolean;
@@ -207,7 +209,7 @@ export function WorkflowExecutionInspector({ state, workflowName, graphChanged, 
   return (
     <section className="editor-execution-inspector" aria-labelledby={id}>
       <header className="editor-run-header">
-        <div><h2 id={id}>{report?.workflowName ?? workflowName}</h2></div>
+        <div><h2 id={id}>{report?.workflowName ?? workflowName}</h2>{simulated && <p>Simulated results</p>}</div>
       </header>
       <p className="sr-only" role="status">
         {state?.phase === 'running' ? 'Workflow running' : report ? 'Workflow execution ' + runStatusLabel[report.status].toLowerCase() : state?.phase === 'error' ? 'Workflow request failed' : ''}

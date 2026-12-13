@@ -1,5 +1,6 @@
 import { createElement, lazy, Suspense } from 'react';
-import type { RouteObject } from 'react-router-dom';
+import { Outlet, type RouteObject } from 'react-router-dom';
+import { AuthProvider } from '../auth/AuthProvider';
 import { AuthGate } from '../auth/AuthGate';
 import { PlaceholderPage } from '../components/PlaceholderPage';
 import { AppLayout } from '../layouts/AppLayout';
@@ -48,4 +49,13 @@ export const appRoutes = [
       element: createElement(PlaceholderPage, { title: 'Page not found', description: 'Choose a page from the navigation.' }),
     }],
   },
+] satisfies RouteObject[];
+
+const DemoPage = lazy(() => import('../pages/DemoPage').then(module => ({ default: module.DemoPage })));
+
+export const browserRoutes = [
+  { path: '/demo', element: createElement(Suspense, {
+    fallback: createElement('p', { role: 'status' }, 'Loading demo...'),
+  }, createElement(DemoPage)) },
+  { element: createElement(AuthProvider, null, createElement(Outlet)), children: appRoutes },
 ] satisfies RouteObject[];

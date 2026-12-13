@@ -2,7 +2,7 @@
 
 Nexora is a visual workflow automation app. Build a workflow on a React Flow canvas, choose a trigger, connect actions, and inspect the outcome in execution history.
 
-[Open the live Nexora frontend](https://nexora-peach-eta.vercel.app) · [Backend health](https://nexora-production-646c346f.up.railway.app/api/health)
+[Try the interactive demo](https://nexora-peach-eta.vercel.app/demo) | [Open the live Nexora frontend](https://nexora-peach-eta.vercel.app) · [Backend health](https://nexora-production-646c346f.up.railway.app/api/health)
 
 ## What the MVP includes
 

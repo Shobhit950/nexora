@@ -18,14 +18,14 @@ const operationLabels = { trim: 'Trim whitespace', uppercase: 'Uppercase', lower
 const operationOptions = operations.map(value => ({ value, label: operationLabels[value] }));
 const branchOptions = branchHandles.map(value => ({ value, label: value === 'true' ? 'True' : 'False' }));
 
-export function NodePalette({ count, onAdd }: { count: number; onAdd: (kind: NodeKind) => void }) {
+export function NodePalette({ count, onAdd, availableKinds = kinds }: { count: number; availableKinds?: readonly NodeKind[]; onAdd: (kind: NodeKind) => void }) {
   const disabled = count >= MAX_NODES;
   return (
     <section className="editor-panel editor-palette" aria-labelledby="editor-library-title">
       <div className="editor-panel-header"><h2 id="editor-library-title">Node palette</h2><span>{count}/{MAX_NODES}</span></div>
       <p className="editor-panel-hint">Drag or choose a node to add it.</p>
       <div className="editor-palette-list">
-        {kinds.map(kind => {
+        {availableKinds.map(kind => {
           const { label, description } = nodeCatalog[kind];
           return (
             <button key={kind} type="button" className="editor-palette-option" draggable={!disabled} disabled={disabled}
@@ -77,9 +77,10 @@ function Connections({ node, graph, onConnect }: {
   );
 }
 
-export function NodeInspector({ graph, workflowId, dirty, schedule, onUpdate, onConnect, onRemove, onFinishEdit }: {
+export function NodeInspector({ graph, workflowId, dirty, schedule, demo = false, onUpdate, onConnect, onRemove, onFinishEdit }: {
   graph: EditorGraph;
   workflowId: string;
+  demo?: boolean;
   dirty: boolean;
   schedule?: { model: ReturnType<typeof useWorkflowSchedule>; saving: boolean; graphValid: boolean };
   onFinishEdit: () => void;
@@ -107,8 +108,8 @@ export function NodeInspector({ graph, workflowId, dirty, schedule, onUpdate, on
           <div><strong>{nodeCatalog[node.type].label}</strong><small>Node {graph.nodes.indexOf(node) + 1}</small></div>
         </div>
         {node.type === 'manualTrigger' && <p className="editor-panel-hint">This node marks the starting point for a manually triggered workflow. Connect its output to the next step.</p>}
-        {node.type === 'webhookTrigger' && <WebhookSettings key={'webhook-' + workflowId} workflowId={workflowId} dirty={dirty} />}
-        {node.type === 'scheduleTrigger' && schedule && <ScheduleSettings data={node.data} schedule={schedule.model}
+        {!demo && node.type === 'webhookTrigger' && <WebhookSettings key={'webhook-' + workflowId} workflowId={workflowId} dirty={dirty} />}
+        {!demo && node.type === 'scheduleTrigger' && schedule && <ScheduleSettings data={node.data} schedule={schedule.model}
           dirty={dirty} saving={schedule.saving} graphValid={schedule.graphValid} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'schedule-' + node.id + '-' + field)} />}
         {node.type === 'transform' && (
