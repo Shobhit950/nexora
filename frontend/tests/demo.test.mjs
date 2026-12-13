@@ -9,6 +9,7 @@ import { createViteTestServer } from './helpers/vite.mjs';
 const server = await createViteTestServer();
 const { api } = await server.ssrLoadModule('/src/auth/api.ts');
 const { browserRoutes } = await server.ssrLoadModule('/src/routes/appRoutes.ts');
+const { demoAnalytics, demoStorageKey, resetDemoState } = await server.ssrLoadModule('/src/demo/demoData.ts');
 const { demoTemplates, demoInput, simulateDemo } = await server.ssrLoadModule('/src/services/demoWorkflow.ts');
 
 test('the demo runs the selected budget branch with simulated output only', () => {
@@ -28,12 +29,12 @@ test('the demo runs the selected budget branch with simulated output only', () =
   assert.deepEqual(simulateDemo(text, text.graph, { text: 'demo' }).output, { text: 'DEMO' });
 });
 
-test('the public demo edits, saves, runs, applies a draft, and resets without API requests', async t => {
+test('the complete demo workspace stays local through workflows, execution history, analytics, integrations and reset', async t => {
   const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost/demo', pretendToBeVisual: true });
   const { document } = window;
   const container = document.getElementById('root');
   Object.defineProperties(window.HTMLElement.prototype, {
-    clientWidth: { get: () => 1280 }, offsetWidth: { get: () => 800 }, offsetHeight: { get: () => 480 },
+    clientWidth: { get: () => 1280 }, clientHeight: { get: () => 480 }, offsetWidth: { get: () => 800 }, offsetHeight: { get: () => 480 },
   });
   const style = document.createElement('style');
   style.textContent = '.react-flow__pane { z-index: 1; }';
@@ -41,6 +42,13 @@ test('the public demo edits, saves, runs, applies a draft, and resets without AP
   window.matchMedia = media => ({ matches: false, media, addEventListener() {}, removeEventListener() {} });
   window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
   window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  window.HTMLCanvasElement.prototype.getContext = function () {
+    const gradient = () => ({ addColorStop() {} });
+    return new Proxy({ canvas: this, measureText: text => ({ width: String(text).length * 8 }),
+      createLinearGradient: gradient, createRadialGradient: gradient }, {
+      get(target, prop) { return Reflect.get(target, prop) ?? (() => {}); },
+    });
+  };
   const observer = class { observe() {} unobserve() {} disconnect() {} };
   const globals = {
     window, document, HTMLElement: window.HTMLElement, Element: window.Element, SVGElement: window.SVGElement,
@@ -75,31 +83,97 @@ test('the public demo edits, saves, runs, applies a draft, and resets without AP
     await act(() => element.click());
   }
 
+  const saved = () => JSON.parse(window.sessionStorage.getItem(demoStorageKey));
+  async function waitFor(check, label) {
+    for (let i = 0; i < 75; i++) {
+      if (check()) return;
+      await act(() => pause(30));
+    }
+    assert.fail('Expected ' + label);
+  }
+  async function link(label) {
+    const item = [...container.querySelectorAll('a')].find(a => a.textContent.trim() === label);
+    assert.ok(item, 'Link: ' + label);
+    await act(() => item.click());
+  }
+  const heading = text => [...container.querySelectorAll('h1')].some(h => h.textContent === text);
+  const headingWait = text => waitFor(() => heading(text), text);
+  function updateField(input, value) {
+    return act(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+
   await act(() => root.render(createElement(RouterProvider, { router })));
-  for (let i = 0; i < 50 && !button('Simulate workflow'); i++) await act(() => pause(35));
+  await waitFor(() => container.textContent.includes('AI-powered lead automation'), 'initial sample workflows');
   assert.equal(router.state.location.pathname, '/demo');
   assert.match(container.textContent, /Demo Mode/);
-  assert.equal(container.querySelector('a.editor-button').getAttribute('href'), '/');
-  assert.equal(button('Add Webhook Trigger'), undefined);
-  assert.equal(button('Add HTTP Request'), undefined);
-  assert.equal(container.querySelectorAll('.react-flow__node').length, 5);
+  assert.equal(saved().workflows.length, 5);
+  const before = demoAnalytics(saved().runs, '7d').metrics.total;
 
+  await click('Create workflow');
+  await updateField(container.querySelector('dialog[open] input[name=workflowName]'), 'Recruiting test flow');
+  await click('Create workflow', container.querySelector('dialog[open]'));
+  await waitFor(() => saved().workflows.some(w => w.name === 'Recruiting test flow'), 'local workflow creation');
+  await waitFor(() => [...container.querySelectorAll('a')].some(a => a.textContent === 'Recruiting test flow'), 'new workflow card');
+  await link('Recruiting test flow');
+  await headingWait('Recruiting test flow');
+  assert.equal(button('Add HTTP Request'), undefined);
+  await click('Add Manual Trigger');
+  await click('Save workflow');
+  await waitFor(() => saved().workflows.find(w => w.name === 'Recruiting test flow')?.nodes.length === 1, 'saved graph');
+
+  await link('My Workflows');
+  await headingWait('My Workflows');
+  await waitFor(() => [...container.querySelectorAll('a')].some(a => a.textContent === 'Recruiting test flow'), 'reopen workflow link');
+  await link('Recruiting test flow');
+  await headingWait('Recruiting test flow');
+  assert.equal(container.querySelectorAll('.react-flow__node').length, 1);
+  await click('Simulated AI templates');
+  await click('Lead qualificationCapture a lead and route budgets above 50,000 to Slack.', container.querySelector('dialog[open]'));
+  assert.equal(container.querySelectorAll('.react-flow__node').length, 5);
   await click('Simulate workflow');
   await click('Run simulation', container.querySelector('dialog[open]'));
   assert.match(container.textContent, /Simulated results/);
-  assert.match(container.textContent, /Succeeded/);
+  await waitFor(() => saved().runs[0].workflowNameSnapshot === 'Recruiting test flow', 'simulation history');
+  assert.equal(demoAnalytics(saved().runs, '7d').metrics.total, before + 1);
 
-  await click('Add Delay');
-  assert.equal(container.querySelectorAll('.react-flow__node').length, 6);
-  await click('Save workflow');
-  assert.equal(JSON.parse(window.sessionStorage.getItem('nexora.demo.v1.lead-routing')).nodes.length, 6);
+  await link('Execution History');
+  await headingWait('Execution History');
+  await waitFor(() => [...container.querySelectorAll('.history-run-link')].some(a => a.textContent.trim() === 'Recruiting test flow'), 'recorded history row');
+  await link('Recruiting test flow');
+  await headingWait('Recruiting test flow');
+  assert.match(container.textContent, /Simulated input/);
+  assert.match(container.textContent, /Condition evaluated to true/);
 
-  await click('Simulated AI templates');
-  await click('Text formattingConvert a sample message to uppercase.', container.querySelector('dialog[open]'));
-  assert.equal(container.querySelectorAll('.react-flow__node').length, 2);
+  await link('Analytics');
+  await headingWait('Analytics');
+  assert.match(container.textContent, /Total executions/);
+  await link('Integrations');
+  await headingWait('Integrations');
+  await click('Simulate test message');
+  assert.match(container.textContent, /Simulated test passed/);
+  await click('Update connection');
+  assert.equal(container.querySelector('dialog[open] input'), null);
+  await click('Cancel', container.querySelector('dialog[open]'));
+
+  await link('Settings');
+  await headingWait('Settings');
+  await link('Appearance');
+  await act(() => container.querySelector('input[value="light"]').click());
+  assert.equal(document.documentElement.dataset.theme, 'light');
+  await link('Preferences');
+  const zone = container.querySelector('select#settings-timezone');
+  await act(() => { zone.value = 'Asia/Tokyo'; zone.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  assert.ok([...Array(window.localStorage.length)].map((_, i) => window.localStorage.key(i))
+    .some(key => window.localStorage.getItem(key) === 'Asia/Tokyo'));
   await click('Reset Demo');
-  assert.equal(container.querySelectorAll('.react-flow__node').length, 5);
-  assert.equal(window.sessionStorage.getItem('nexora.demo.v1.lead-routing'), null);
+  await headingWait('My Workflows');
+  assert.equal(saved().workflows.length, 5);
+  assert.equal(saved().runs.length, resetDemoState().runs.length);
+  assert.equal(saved().slack.state, 'configured');
+  assert.equal(document.documentElement.dataset.theme, 'dark');
   assert.deepEqual(calls, []);
 
   await act(() => router.navigate('/dashboard/workflows'));

@@ -4,6 +4,12 @@ Nexora is a visual workflow automation app. Build a workflow on a React Flow can
 
 [Try the interactive demo](https://nexora-peach-eta.vercel.app/demo) | [Open the live Nexora frontend](https://nexora-peach-eta.vercel.app) · [Backend health](https://nexora-production-646c346f.up.railway.app/api/health)
 
+## Interactive portfolio demo
+
+Open the demo to go straight to My Workflows without an account. Explore five sample workflows, build or edit a workflow in the visual editor, and simulate a run. Results appear in Execution History, where you can inspect each step, and update the Analytics charts. Integrations shows sample connection states, and Settings lets you try themes and timezones.
+
+Workflow changes and run history stay in your browser session. AI templates are prebuilt, and schedules, webhooks, and notifications are simulated. Use **Reset Demo** to restore the samples and preferences, or **Open Full Application** to visit the live app.
+
 ## What the MVP includes
 
 - Account signup, login, rotating sessions, and owner-scoped workflows and history.

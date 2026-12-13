@@ -4,13 +4,13 @@ import type { ConditionDefinition, Workflow, WorkflowNode } from './workflowApi'
 import type { RunNodeResult, WorkflowJson, WorkflowRunReport } from './workflowExecution';
 
 type SavedGraph = Pick<Workflow, 'nodes' | 'edges'>;
-export const demoKinds = ['manualTrigger', 'saveLead', 'condition', 'sendSlack', 'delay', 'transform'] as const satisfies readonly NodeKind[];
+export const demoKinds = ['manualTrigger', 'saveLead', 'condition', 'sendSlack', 'delay', 'transform', 'scheduleTrigger', 'webhookTrigger', 'sendEmail'] as const satisfies readonly NodeKind[];
 export const demoInput = JSON.stringify({ name: 'Jordan Lee', email: 'jordan@example.test', budget: 75000, text: 'hello nexora' }, null, 2);
 const position = { x: 0, y: 0 };
 
 const leadGraph: SavedGraph = {
   nodes: [
-    { id: 'start', type: 'manualTrigger', position, data: {} },
+    { id: 'start', type: 'manualTrigger', position, data: {} as Record<string, never> },
     { id: 'lead', type: 'saveLead', position, data: { namePath: 'name', emailPath: 'email', budgetPath: 'budget' } },
     { id: 'check', type: 'condition', position, data: { field: 'budget', operator: 'greaterThan', value: 50000 } },
     { id: 'notify', type: 'sendSlack', position, data: { text: 'New priority lead: {{name}} has a budget of {{budget}}.' } },
@@ -25,7 +25,7 @@ const leadGraph: SavedGraph = {
 };
 const textGraph: SavedGraph = {
   nodes: [
-    { id: 'start', type: 'manualTrigger', position, data: {} },
+    { id: 'start', type: 'manualTrigger', position, data: {} as Record<string, never> },
     { id: 'format', type: 'transform', position, data: { operation: 'uppercase' } },
   ],
   edges: [{ id: 'start-format', source: 'start', target: 'format' }],
@@ -34,39 +34,30 @@ const textGraph: SavedGraph = {
 export const demoTemplates = [
   { id: 'lead-routing', name: 'Lead qualification', description: 'Capture a lead and route budgets above 50,000 to Slack.', graph: leadGraph },
   { id: 'text-formatting', name: 'Text formatting', description: 'Convert a sample message to uppercase.', graph: textGraph },
+  { id: 'daily-report', name: 'Scheduled daily reports', description: 'Preview a daily report notification at 09:00 UTC.', graph: {
+    nodes: [{ id: 'start', type: 'scheduleTrigger', position, data: { mode: 'daily', time: '09:00', timezone: 'UTC' } },
+      { id: 'report', type: 'sendSlack', position, data: { text: 'Daily pipeline report: {{text}}' } }],
+    edges: [{ id: 'start-report', source: 'start', target: 'report' }],
+  } satisfies SavedGraph },
+  { id: 'contact-form', name: 'Contact form processing', description: 'Simulate a form event and capture its lead details.', graph: {
+    nodes: [{ id: 'start', type: 'webhookTrigger', position, data: {} as Record<string, never> }, leadGraph.nodes[1]!],
+    edges: [{ id: 'start-lead', source: 'start', target: 'lead' }],
+  } satisfies SavedGraph },
+  { id: 'onboarding', name: 'Customer onboarding', description: 'Preview a welcome email for a new customer.', graph: {
+    nodes: [{ id: 'start', type: 'manualTrigger', position, data: {} as Record<string, never> },
+      { id: 'welcome', type: 'sendEmail', position, data: { recipientPath: 'email', subject: 'Welcome, {{name}}', text: 'Your Nexora workspace is ready.' } }],
+    edges: [{ id: 'start-welcome', source: 'start', target: 'welcome' }],
+  } satisfies SavedGraph },
 ] as const;
 export type DemoTemplate = typeof demoTemplates[number];
-
-const key = (id: string) => 'nexora.demo.v1.' + id;
-const supported = new Set<NodeKind>(demoKinds);
 
 export function demoWorkflow(template: DemoTemplate): Workflow {
   const seed = graphDraft(layoutGeneratedGraph(hydrateGraph(template.graph)));
   const prepared = prepareGraph(seed);
-  const example = 'graph' in prepared ? prepared.graph : template.graph;
-  let graph = example;
-  try {
-    const raw = sessionStorage.getItem(key(template.id));
-    if (raw && raw.length <= 102_400) {
-      const saved = JSON.parse(raw) as SavedGraph;
-      if (saved.nodes.every(node => supported.has(node.type))) {
-        const result = prepareGraph(graphDraft(hydrateGraph(saved)));
-        if ('graph' in result) graph = result.graph;
-      }
-    }
-  } catch { /* The demo remains usable when storage is unavailable or invalid. */ }
+  const graph = 'graph' in prepared ? prepared.graph : template.graph;
   const timestamp = new Date().toISOString();
   return { ...graph, id: template.id, userId: 'portfolio-demo', name: template.name, description: template.description,
     status: 'draft', createdAt: timestamp, updatedAt: timestamp };
-}
-
-export function saveDemoGraph(workflow: Workflow, graph: SavedGraph) {
-  try { sessionStorage.setItem(key(workflow.id), JSON.stringify(graph)); } catch { /* Keep the current canvas. */ }
-  return { ...workflow, ...graph };
-}
-
-export function resetDemoGraphs() {
-  try { for (const template of demoTemplates) sessionStorage.removeItem(key(template.id)); } catch { /* Nothing to clear. */ }
 }
 
 export function templateGraph(template: DemoTemplate): EditorGraph {
@@ -108,9 +99,17 @@ function decision(input: WorkflowJson, node: ConditionDefinition): boolean {
   }
 }
 
+function renderTemplate(text: string, input: WorkflowJson) {
+  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, path: string) => {
+    const value = field(input, path);
+    if (!['string', 'number', 'boolean'].includes(typeof value)) throw new Error('Supply scalar values for the message placeholders.');
+    return String(value);
+  }).slice(0, 3000);
+}
+
 function simulateStep(node: WorkflowNode, input: WorkflowJson): WorkflowJson {
   switch (node.type) {
-    case 'manualTrigger': case 'condition': case 'delay': return input;
+    case 'manualTrigger': case 'scheduleTrigger': case 'webhookTrigger': case 'condition': case 'delay': return input;
     case 'saveLead': {
       const name = field(input, node.data.namePath);
       const email = field(input, node.data.emailPath);
@@ -121,13 +120,15 @@ function simulateStep(node: WorkflowNode, input: WorkflowJson): WorkflowJson {
       }
       return { ...(input as Record<string, WorkflowJson>), saveLead: { status: 'simulated', budget } };
     }
-    case 'sendSlack': {
-      const preview = node.data.text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_, path: string) => {
-        const value = field(input, path);
-        if (value === undefined || (value !== null && typeof value === 'object')) throw new Error('Supply scalar values for the Slack placeholders.');
-        return String(value);
-      }).slice(0, 3000);
-      return { ...(input && typeof input === 'object' && !Array.isArray(input) ? input : { input }), simulated: true, slackPreview: preview };
+    case 'sendSlack':
+      return { ...(input && typeof input === 'object' && !Array.isArray(input) ? input : { input }),
+        simulated: true, slackPreview: renderTemplate(node.data.text, input) };
+    case 'sendEmail': {
+      const recipient = node.data.recipientMode === 'static' ? node.data.recipientEmail : field(input, node.data.recipientPath);
+      if (typeof recipient !== 'string' || !/^\S+@[^@\s]+\.\S+$/.test(recipient)) throw new Error('Supply a valid sample recipient address.');
+      return { ...(input && typeof input === 'object' && !Array.isArray(input) ? input : { input }), simulated: true, emailPreview: {
+        recipient, subject: renderTemplate(node.data.subject, input), text: renderTemplate(node.data.text, input),
+      } };
     }
     case 'transform': {
       const text = field(input, 'text');
@@ -144,11 +145,11 @@ export function simulateDemo(workflow: Pick<Workflow, 'id' | 'name'>, graph: Sav
   const clock = () => ({ startedAt, finishedAt: new Date().toISOString(), durationMs: 0 });
   const nodes: RunNodeResult[] = [];
   const byId = new Map(graph.nodes.map(node => [node.id, node]));
-  let nextId = graph.nodes.find(node => node.type === 'manualTrigger')?.id;
+  let nextId = graph.nodes.find(node => ['manualTrigger', 'scheduleTrigger', 'webhookTrigger'].includes(node.type))?.id;
   const visited = new Set<string>();
   const base = { workflowId: workflow.id, workflowName: workflow.name, nodes };
   const fail = (message: string) => ({ ...base, ...clock(), status: 'failed' as const, output: null, error: { code: 'DEMO_SIMULATION', message } });
-  if (!nextId) return fail('Add a Manual Trigger to run this simulation.');
+  if (!nextId) return fail('Add a trigger to run this simulation.');
   while (nextId) {
     const current: WorkflowNode | undefined = byId.get(nextId);
     if (!current) return fail('A connection points to a missing node.');

@@ -22,8 +22,9 @@ function ScheduleTimestamp({ value, timezone }: { value: string | null; timezone
   return <time dateTime={value} title={value}>{text}</time>;
 }
 
-export function ScheduleSettings({ data, schedule, dirty, saving, graphValid, onChange, onFinishEdit }: {
+export function ScheduleSettings({ data, schedule, dirty, saving, graphValid, onChange, onFinishEdit, simulated = false }: {
   data: ScheduleDraft;
+  simulated?: boolean;
   schedule: ReturnType<typeof useWorkflowSchedule>;
   dirty: boolean;
   saving: boolean;
@@ -69,7 +70,7 @@ export function ScheduleSettings({ data, schedule, dirty, saving, graphValid, on
         {errors.unit && <p className="editor-field-error" role="alert">{errors.unit}</p>}
       </div>}
       {config && <p className="editor-panel-hint">{scheduleSummary(config)}</p>}
-      <section className="editor-schedule-status" aria-label="Schedule status">
+      {simulated ? <p className="editor-panel-hint">Use Simulate workflow to preview a scheduled run.</p> : <section className="editor-schedule-status" aria-label="Schedule status">
         <p role="status"><strong>{status ? labels[status.state] : !savedTrigger ? 'Disabled' : error ? 'Status unavailable' : 'Loading schedule…'}</strong></p>
         {status?.reason && <p className="editor-panel-hint">{status.reason}</p>}
         {dirty && <p className="editor-panel-hint">Save the workflow to apply schedule changes.</p>}
@@ -83,7 +84,7 @@ export function ScheduleSettings({ data, schedule, dirty, saving, graphValid, on
           onClick={() => { void schedule.change(!status?.activationEnabled); }}>
           {busy ? 'Updating…' : status?.activationEnabled ? 'Disable schedule' : 'Enable schedule'}
         </button>
-      </section>
+      </section>}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { CircleAlert, LoaderCircle, Trash2, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useDemo } from '../../demo/DemoProvider';
 import { authError } from '../../auth/api';
 import { createWorkflow, deleteWorkflow, updateWorkflow, type WorkflowSummary } from '../../services/workflowApi';
 
@@ -13,6 +14,7 @@ export function WorkflowDialog({ selection, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const demo = useDemo();
   const { mode } = selection;
   const workflow = selection.mode === 'create' ? undefined : selection.workflow;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -63,13 +65,18 @@ export function WorkflowDialog({ selection, onClose, onSaved }: {
     setError('');
     try {
       if (selection.mode === 'create') {
-        await createWorkflow({ name: trimmedName, ...(trimmedDescription && { description: trimmedDescription }) });
+        const input = { name: trimmedName, ...(trimmedDescription && { description: trimmedDescription }) };
+        if (demo) demo.create(input);
+        else await createWorkflow(input);
         close('Workflow created.');
       } else if (selection.mode === 'edit') {
-        await updateWorkflow(selection.workflow.id, { name: trimmedName, description: trimmedDescription || null });
+        const input = { name: trimmedName, description: trimmedDescription || null };
+        if (demo) demo.update(selection.workflow.id, input);
+        else await updateWorkflow(selection.workflow.id, input);
         close('Workflow updated.');
       } else if (selection.mode === 'delete') {
-        await deleteWorkflow(selection.workflow.id);
+        if (demo) demo.remove(selection.workflow.id);
+        else await deleteWorkflow(selection.workflow.id);
         close('Workflow deleted.');
       }
     } catch (error) {

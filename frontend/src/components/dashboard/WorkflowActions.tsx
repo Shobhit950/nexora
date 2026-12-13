@@ -1,10 +1,12 @@
-import { Ellipsis, Pencil, SquarePen, Trash2 } from 'lucide-react';
+import { Copy, Ellipsis, Pencil, SquarePen, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { WorkflowSummary } from '../../services/workflowApi';
 
 export type WorkflowAction = 'edit' | 'delete';
 
-export function WorkflowActions({ workflow, onAction }: {
+export function WorkflowActions({ workflow, onAction, base = '/dashboard/workflows', onDuplicate }: {
+  base?: string;
+  onDuplicate?: (() => void) | undefined;
   workflow: WorkflowSummary;
   onAction: (action: WorkflowAction) => void;
 }) {
@@ -36,8 +38,9 @@ export function WorkflowActions({ workflow, onAction }: {
           }
         }
       }}>
-        <Link to={`/dashboard/workflows/${workflow.id}`}><SquarePen size={16} aria-hidden="true" /> Open editor</Link>
+        <Link to={base + '/' + workflow.id}><SquarePen size={16} aria-hidden="true" /> Open editor</Link>
         <button type="button" onClick={() => onAction('edit')}><Pencil size={16} aria-hidden="true" /> Edit details</button>
+        {onDuplicate && <button type="button" onClick={onDuplicate}><Copy size={16} aria-hidden="true" /> Duplicate workflow</button>}
         <button type="button" className="workflow-danger-text" onClick={() => onAction('delete')}><Trash2 size={16} aria-hidden="true" /> Delete workflow</button>
       </div>
     </details>

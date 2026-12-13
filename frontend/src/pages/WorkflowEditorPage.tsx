@@ -23,7 +23,9 @@ import { NodeInspector, NodePalette } from '../components/workflow-editor/Workfl
 import { useGraphHistory } from '../components/workflow-editor/useGraphHistory';
 import { useWorkflowSchedule } from '../components/workflow-editor/useWorkflowSchedule';
 import type { DashboardOutletContext } from '../layouts/DashboardLayout';
-import { demoInput, demoKinds, saveDemoGraph, simulateDemo } from '../services/demoWorkflow';
+import { useDemo } from '../demo/DemoProvider';
+import { demoPaths } from '../demo/demoData';
+import { demoInput, demoKinds, simulateDemo } from '../services/demoWorkflow';
 import { getWorkflow, updateWorkflow, type Workflow } from '../services/workflowApi';
 import { runWorkflow, workflowRunError, type WorkflowJson } from '../services/workflowExecution';
 import './workflowEditor.css';
@@ -61,7 +63,8 @@ function LeaveEditorDialog({ onStay, onLeave }: { onStay: () => void; onLeave: (
   );
 }
 
-export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Workflow; initialGraph: EditorGraph; demo?: DashboardOutletContext }) {
+function WorkflowEditor({ workflow, initialGraph }: { workflow: Workflow; initialGraph: EditorGraph }) {
+  const demo = useDemo();
   const editorRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const tooltips = useId();
@@ -103,8 +106,7 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
   const [execution, setExecution] = useState<ExecutionPanelState>();
   const [inspectTarget, setInspectTarget] = useState<{ nodeId: string } | null>(null);
   const { screenToFlowPosition } = useReactFlow<EditorNode, EditorEdge>();
-  const workspace = useOutletContext<DashboardOutletContext>();
-  const { setHasUnsavedChanges, setEditorFocus } = demo ?? workspace;
+  const { setHasUnsavedChanges, setEditorFocus } = useOutletContext<DashboardOutletContext>();
   const inspectorOverlay = editorWidth < inspectorDockMinWidth;
   const paletteOverlay = editorWidth < paletteDockMinWidth || focusMode;
   const paletteOpen = paletteOverlay ? drawer === 'palette' : paletteDocked;
@@ -292,7 +294,7 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
     setError('');
     try {
       const fromAi = prepared.graph.nodes.some(node => node.type === 'scheduleTrigger' && node.id === aiScheduleNodeId);
-      const saved = demo ? saveDemoGraph(workflow, prepared.graph)
+      const saved = demo ? demo.update(workflow.id, prepared.graph)
         : await updateWorkflow(workflow.id, { ...prepared.graph, ...(fromAi && { disableSchedule: true }) });
       const baseline = {
         signature: graphSignature(graphDraft(hydrateGraph(saved))),
@@ -320,7 +322,7 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
   }
 
   async function startRun(input: WorkflowJson) {
-    if (runRequest.current || saving.current || scheduledGraph || webhookGraph) return;
+    if (runRequest.current || saving.current || (!demo && (scheduledGraph || webhookGraph))) return;
     if (demo) {
       const draft = graphDraft(graph);
       const prepared = prepareGraph(draft);
@@ -332,7 +334,10 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
       setError('');
       setRunDialog(false);
       setInspectTarget(null);
-      showFinishedExecution({ phase: 'report', report: simulateDemo(workflow, prepared.graph, input), signature });
+      const report = simulateDemo(workflow, prepared.graph, input);
+      const source = scheduledGraph ? 'schedule' : webhookGraph ? 'webhook' : 'manual';
+      const executionId = demo.record(report, input, source);
+      showFinishedExecution({ phase: 'report', report: { ...report, executionId }, signature });
       return;
     }
     const controller = new AbortController();
@@ -368,11 +373,11 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
     <div className="workflow-editor" ref={editorRef} data-focus-mode={focusMode}>
       <header className="editor-toolbar dashboard-surface">
         <div className="editor-title-group">
-          {!demo && <Link to={workflowsPath} className="editor-back"><ArrowLeft size={16} aria-hidden="true" /> My Workflows</Link>}
+          <Link to={demo ? demoPaths.workflows : workflowsPath} className="editor-back"><ArrowLeft size={16} aria-hidden="true" /> My Workflows</Link>
           <div className="editor-title-line"><h1>{workflow.name}</h1><WorkflowStatusBadge status={schedule.status?.workflowStatus ?? savedBaseline.status} /></div>
           <div className="editor-graph-readiness" data-ready={!graphHint} role="status">
             {graphHint ? <CircleAlert size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-            <span><strong>{graphHint ? 'Needs attention' : scheduledGraph ? 'Schedule configured' : webhookGraph ? 'Ready for signed events' : 'Ready to run'}</strong>{graphHint && <small>{graphHint}</small>}</span>
+            <span><strong>{graphHint ? 'Needs attention' : demo ? 'Ready to simulate' : scheduledGraph ? 'Schedule configured' : webhookGraph ? 'Ready for signed events' : 'Ready to run'}</strong>{graphHint && <small>{graphHint}</small>}</span>
           </div>
           {workflow.description && <p className="editor-workflow-description">{workflow.description}</p>}
         </div>
@@ -412,8 +417,8 @@ export function WorkflowEditor({ workflow, initialGraph, demo }: { workflow: Wor
               {busy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}
               {busy ? 'Saving...' : 'Save workflow'}
             </button>
-            <button type="button" className="editor-button editor-run-primary" disabled={runBusy || busy || webhookGraph || scheduledGraph}
-              title={scheduledGraph ? 'Enable the schedule in the Schedule Trigger inspector.' : webhookGraph ? 'Send a signed event to run this workflow.' : undefined}
+            <button type="button" className="editor-button editor-run-primary" disabled={runBusy || busy || (!demo && (webhookGraph || scheduledGraph))}
+              title={demo ? undefined : scheduledGraph ? 'Enable the schedule in the Schedule Trigger inspector.' : webhookGraph ? 'Send a signed event to run this workflow.' : undefined}
               aria-haspopup="dialog" onClick={() => setRunDialog(true)}>
               {runBusy ? <LoaderCircle className="spinner" size={17} aria-hidden="true" /> : <Play size={17} aria-hidden="true" />}
               {demo ? 'Simulate workflow' : execution?.phase === 'running' ? 'Running…' : scheduledGraph ? 'Scheduled runs only' : webhookGraph ? 'Signed events only' : 'Run Workflow'}
@@ -510,7 +515,20 @@ function WorkflowLoader({ id }: { id: string }) {
 
 export function WorkflowEditorPage() {
   const { id } = useParams();
+  const demo = useDemo();
+  if (demo) {
+    const workflow = demo.workflows.find(item => item.id === id);
+    return workflow ? <DemoEditorLoader key={workflow.id} workflow={workflow} />
+      : <section className="dashboard-surface editor-open-state">
+        <h1>Demo workflow unavailable</h1><Link to={demoPaths.workflows}>Back to My Workflows</Link>
+      </section>;
+  }
   return id ? <WorkflowLoader key={id} id={id} /> : <WorkflowOpenState result={{
     title: 'Missing workflow', message: 'Choose a workflow from your workspace.', retry: false,
   }} />;
+}
+
+function DemoEditorLoader({ workflow }: { workflow: Workflow }) {
+  const [initialGraph] = useState(() => hydrateGraph(workflow));
+  return <ReactFlowProvider><WorkflowEditor workflow={workflow} initialGraph={initialGraph} /></ReactFlowProvider>;
 }

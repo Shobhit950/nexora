@@ -53,9 +53,20 @@ export const appRoutes = [
 
 const DemoPage = lazy(() => import('../pages/DemoPage').then(module => ({ default: module.DemoPage })));
 
+const DemoAnalyticsPage = lazy(() => import('../pages/DemoAnalyticsPage').then(module => ({ default: module.DemoAnalyticsPage })));
+
 export const browserRoutes = [
   { path: '/demo', element: createElement(Suspense, {
     fallback: createElement('p', { role: 'status' }, 'Loading demo...'),
-  }, createElement(DemoPage)) },
+  }, createElement(DemoPage)), children: [
+    { index: true, Component: WorkflowsPage },
+    { path: 'workflows', Component: WorkflowsPage },
+    { path: 'workflows/:id', Component: WorkflowEditorPage },
+    { path: 'executions', Component: ExecutionsPage },
+    { path: 'executions/:id', Component: ExecutionDetailsPage },
+    { path: 'analytics', Component: DemoAnalyticsPage },
+    { path: 'integrations', Component: IntegrationsPage },
+    { path: 'settings', Component: SettingsPage },
+  ] },
   { element: createElement(AuthProvider, null, createElement(Outlet)), children: appRoutes },
 ] satisfies RouteObject[];

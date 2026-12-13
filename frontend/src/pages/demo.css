@@ -1,13 +1,8 @@
-﻿.demo-shell .dashboard-sidebar { width: 206px; }
-.demo-shell .dashboard-main { padding-block-start: 18px; }
+﻿.demo-shell .dashboard-main { padding-block-start: 24px; }
 .demo-header { flex-wrap: wrap; padding-block: 12px; }
 .demo-banner, .demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .demo-banner strong { display: inline-flex; align-items: center; gap: 6px; color: var(--dashboard-violet); }
 .demo-banner span, .demo-template small { color: var(--dashboard-muted); font-size: .82rem; }
-.demo-controls { margin-bottom: 14px; }
-.demo-controls select {
-  min-height: 38px; border: 1px solid var(--dashboard-border); border-radius: 8px;
-  background: var(--dashboard-sidebar); color: var(--dashboard-text); padding-inline: 10px;
-}
 .demo-template { flex-direction: column; align-items: flex-start; justify-content: center; white-space: normal; text-align: start; }
 .demo-shell[data-editor-focus="true"] .dashboard-main { width: 100%; }
+.demo-payload { margin-block: 8px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

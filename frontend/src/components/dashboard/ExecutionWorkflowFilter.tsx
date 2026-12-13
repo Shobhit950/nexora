@@ -1,5 +1,7 @@
 import { Search } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useDemo } from '../../demo/DemoProvider';
+import { demoWorkflowList } from '../../demo/demoData';
 import { isExecutionUuid } from '../../services/executionHistoryApi';
 import { listWorkflows, type WorkflowList } from '../../services/workflowApi';
 import { shortExecutionId } from '../workflow-editor/executionPresentation';
@@ -9,6 +11,7 @@ export function ExecutionWorkflowFilter({ selected, name, apply }: {
   name?: string;
   apply: (id: string) => void;
 }) {
+  const demo = useDemo();
   const [value, setValue] = useState('');
   const [focused, setFocused] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -25,14 +28,15 @@ export function ExecutionWorkflowFilter({ selected, name, apply }: {
     if (!searching) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      listWorkflows({ search: term, limit: 8 }, controller.signal).then(data => {
+      const filters = { search: term, limit: 8 };
+      (demo ? Promise.resolve(demoWorkflowList(demo.workflows, filters)) : listWorkflows(filters, controller.signal)).then(data => {
         if (!controller.signal.aborted) setResult({ term, data });
       }, () => {
         if (!controller.signal.aborted) setResult({ term });
       });
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [searching, term]);
+  }, [demo, searching, term]);
 
   function choose(workflowId: string) {
     apply(workflowId);

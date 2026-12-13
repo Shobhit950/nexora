@@ -108,8 +108,9 @@ export function NodeInspector({ graph, workflowId, dirty, schedule, demo = false
           <div><strong>{nodeCatalog[node.type].label}</strong><small>Node {graph.nodes.indexOf(node) + 1}</small></div>
         </div>
         {node.type === 'manualTrigger' && <p className="editor-panel-hint">This node marks the starting point for a manually triggered workflow. Connect its output to the next step.</p>}
+        {demo && node.type === 'webhookTrigger' && <p className="editor-panel-hint">Use Simulate workflow to supply a sample form event.</p>}
         {!demo && node.type === 'webhookTrigger' && <WebhookSettings key={'webhook-' + workflowId} workflowId={workflowId} dirty={dirty} />}
-        {!demo && node.type === 'scheduleTrigger' && schedule && <ScheduleSettings data={node.data} schedule={schedule.model}
+        {node.type === 'scheduleTrigger' && schedule && <ScheduleSettings data={node.data} schedule={schedule.model} simulated={demo}
           dirty={dirty} saving={schedule.saving} graphValid={schedule.graphValid} onFinishEdit={onFinishEdit}
           onChange={(data, field) => onUpdate({ ...node, data }, field && 'schedule-' + node.id + '-' + field)} />}
         {node.type === 'transform' && (

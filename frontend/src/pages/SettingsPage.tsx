@@ -5,6 +5,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
+import { useDemo } from '../demo/DemoProvider';
+import { demoAccount, demoPaths } from '../demo/demoData';
 import type { User } from '../auth/api';
 import { useSignOut } from '../auth/useSignOut';
 import { DashboardAvatar } from '../components/dashboard/DashboardAvatar';
@@ -135,6 +137,7 @@ function Security({ user }: { user: User }) {
 }
 
 function Integrations() {
+  const demo = useDemo();
   const { status, loading, loadFailed, refresh } = useSlackStatus();
   return (
     <>
@@ -157,7 +160,7 @@ function Integrations() {
         </div>
       )}
       <div className="settings-actions settings-with-divider">
-        <Link to="/dashboard/integrations" className="settings-button">
+        <Link to={demo ? demoPaths.integrations : "/dashboard/integrations"} className="settings-button">
           Manage integrations <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>
@@ -184,7 +187,16 @@ function About() {
 }
 
 export function SettingsPage() {
+  const demo = useDemo();
+  return demo ? <SettingsView user={demoAccount} simulated /> : <AuthenticatedSettings />;
+}
+
+function AuthenticatedSettings() {
   const { user } = useAuth();
+  return <SettingsView user={user} />;
+}
+
+function SettingsView({ user, simulated = false }: { user: User | null; simulated?: boolean }) {
   const [params] = useSearchParams();
   const section = sections.find(item => item.id === params.get('section')) ?? sections[0];
   const { id, title, description, icon: Icon } = section;
@@ -204,7 +216,7 @@ export function SettingsPage() {
     profile: <Profile user={user} />,
     appearance: <Appearance />,
     preferences: <TimeZonePreferences />,
-    security: <Security user={user} />,
+    security: simulated ? <p className="settings-hint">The demo uses browser storage and has no authenticated session.</p> : <Security user={user} />,
     integrations: <Integrations />,
     about: <About />,
   };
@@ -218,7 +230,7 @@ export function SettingsPage() {
       <div className="settings-layout">
         <nav className="settings-nav dashboard-surface" aria-label="Settings sections">
           {sections.map(({ id: target, title, icon: SectionIcon }) => (
-            <Link key={target} to={target === 'profile' ? '/dashboard/settings' : `?section=${target}`}
+            <Link key={target} to={target === 'profile' ? (simulated ? demoPaths.settings : '/dashboard/settings') : `?section=${target}`}
               aria-current={id === target ? 'page' : undefined}>
               <SectionIcon size={17} aria-hidden="true" />{title}<ChevronRight size={15} aria-hidden="true" />
             </Link>

@@ -2,6 +2,8 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Circ
 import { motion, useReducedMotion } from 'motion/react';
 import { useCallback, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useDemo } from '../demo/DemoProvider';
+import { demoExecutionList, demoPaths } from '../demo/demoData';
 import { authError } from '../auth/api';
 import { Dropdown, type DropdownOption } from '../components/Dropdown';
 import { ExecutionStatusBadge } from '../components/dashboard/ExecutionStatusBadge';
@@ -24,6 +26,7 @@ const statusOptions = [
 const dateOptions = { dateStyle: 'medium', timeStyle: 'short' } as const;
 
 export function ExecutionsPage() {
+  const demo = useDemo();
   const conciseTime = usePreferredDateFormat(dateOptions);
   const exactTime = usePreferredDateFormat(runDateOptions);
   const [params, setParams] = useSearchParams();
@@ -35,9 +38,10 @@ export function ExecutionsPage() {
   const page = Number.isInteger(candidate) && candidate >= 1 && candidate <= 10_000 ? candidate : 1;
   const query = params.toString();
   const reduced = useReducedMotion();
-  const load = useCallback((signal: AbortSignal) => listExecutions({
-    page, limit: pageSize, status: status || undefined, workflowId: workflowId || undefined,
-  }, signal), [page, status, workflowId]);
+  const load = useCallback((signal: AbortSignal) => {
+    const filter = { page, limit: pageSize, status: status || undefined, workflowId: workflowId || undefined };
+    return demo ? Promise.resolve(demoExecutionList(demo.runs, filter)) : listExecutions(filter, signal);
+  }, [demo, page, status, workflowId]);
   const { data, error, status: requestStatus, refresh } = useExecutionRequest(load);
   const loading = requestStatus === 'loading';
   const filtered = Boolean(status || workflowId);
@@ -56,7 +60,7 @@ export function ExecutionsPage() {
   return (
     <motion.div className="history-page" initial={reduced ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
       <header className="history-heading">
-        <div><h1>Execution History</h1><p>Review workflow runs, outcomes, and individual steps.</p></div>
+        <div><h1>Execution History</h1><p>{demo ? 'Review sample runs and your simulations.' : 'Review workflow runs, outcomes, and individual steps.'}</p></div>
         <button type="button" className="history-button" onClick={refresh} disabled={loading}>
           <RefreshCw size={16} aria-hidden="true" /> Refresh
         </button>
@@ -86,7 +90,7 @@ export function ExecutionsPage() {
             {page > 1 ? <button type="button" className="history-button"
               onClick={() => updateFilters(status, workflowId, lastPage || 1)}>Go to available results</button>
               : filtered ? <button type="button" className="history-button" onClick={() => updateFilters('', '')}>Clear filters</button>
-              : <><p>Run a saved workflow to see its history here.</p><Link className="history-link" to="/dashboard/workflows">Open My Workflows</Link></>}
+              : <><p>Run a saved workflow to see its history here.</p><Link className="history-link" to={demo ? demoPaths.workflows : "/dashboard/workflows"}>Open My Workflows</Link></>}
           </div>
         ) : (
           <>
@@ -98,7 +102,7 @@ export function ExecutionsPage() {
                 {data.items.map(run => (
                   <tr key={run.id} role="row">
                     <td data-label="Workflow" role="cell">
-                      <Link className="history-run-link" to={{ pathname: '/dashboard/executions/' + run.id, search: query }}>
+                      <Link className="history-run-link" to={{ pathname: (demo ? demoPaths.executions : '/dashboard/executions') + '/' + run.id, search: query }}>
                         <span>{run.workflowNameSnapshot}</span><ArrowUpRight size={15} aria-hidden="true" />
                       </Link>
                       <small>{executionSourceLabel[run.source]}</small>

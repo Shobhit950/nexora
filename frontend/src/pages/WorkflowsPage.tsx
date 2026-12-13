@@ -2,6 +2,8 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useDemo } from '../demo/DemoProvider';
+import { demoPaths, demoWorkflowList } from '../demo/demoData';
 import { authError } from '../auth/api';
 import { Dropdown, type DropdownOption } from '../components/Dropdown';
 import { moveSpotlight } from '../components/dashboard/spotlight';
@@ -41,6 +43,8 @@ function EmptyWorkflowVisual() {
 }
 
 export function WorkflowsPage() {
+  const demo = useDemo();
+  const base = demo ? demoPaths.workflows : '/dashboard/workflows';
   const dateFormat = usePreferredDateFormat(dateOptions);
   const [urlParams, setUrlParams] = useSearchParams();
   const [searchInput, setSearchInput] = useState('');
@@ -72,7 +76,8 @@ export function WorkflowsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    listWorkflows({ page, limit: pageSize, ...(search && { search }), ...(status && { status }) }, controller.signal)
+    const query = { page, limit: pageSize, ...(search && { search }), ...(status && { status }) };
+    (demo ? Promise.resolve(demoWorkflowList(demo.workflows, query)) : listWorkflows(query, controller.signal))
       .then(data => {
         if (controller.signal.aborted) return;
         const lastPage = Math.max(1, data.pagination.totalPages);
@@ -85,7 +90,7 @@ export function WorkflowsPage() {
         if (!controller.signal.aborted) setResult({ key: requestKey, error: authError(error, 'Unable to load workflows.').message });
       });
     return () => controller.abort();
-  }, [requestKey, page, search, status, revision]);
+  }, [demo, requestKey, page, search, status, revision]);
 
   useEffect(() => {
     if (!toast) return;
@@ -188,9 +193,13 @@ export function WorkflowsPage() {
                 transition={{ layout: reducedMotion ? { duration: 0 } : layoutSpring }}
               >
                 <span className="dashboard-activity-icon workflow-card-icon" aria-hidden="true"><WorkflowIcon size={18} /></span>
-                <WorkflowActions workflow={workflow} onAction={mode => setSelection({ mode, workflow })} />
+                <WorkflowActions workflow={workflow} base={base} onAction={mode => setSelection({ mode, workflow })}
+                  onDuplicate={demo ? () => {
+                    try { demo.duplicate(workflow.id); handleSaved('Demo workflow duplicated.'); }
+                    catch (error) { setToast({ id: Date.now(), message: authError(error, 'Unable to duplicate the demo workflow.').message }); }
+                  } : undefined} />
                 <div className="workflow-card-copy">
-                  <h2><Link to={`/dashboard/workflows/${workflow.id}`}>{workflow.name}</Link></h2>
+                  <h2><Link to={base + '/' + workflow.id}>{workflow.name}</Link></h2>
                   <p>{workflow.description || 'No description'}</p>
                 </div>
                 <div className="workflow-card-footer">
