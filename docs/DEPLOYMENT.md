@@ -32,6 +32,7 @@ Set production values through the hosting services' environment configuration or
 | `DATABASE_URL` | Runtime PostgreSQL connection URL with certificate and hostname verification, for example `sslmode=verify-full` with a trusted provider CA. |
 | `DATABASE_MIGRATION_URL` | Optional direct URL for the migration job. It takes precedence over `DATABASE_URL` for Drizzle migrations. |
 | `DATABASE_POOL_MAX` | Maximum connections per backend instance. Default 10, allowed 1 to 100. Start with a value within the database quota after accounting for every replica and deployment overlap. |
+| `AUTH_PROXY_SECRET` | Shared server-only secret for the Vercel login/signup functions and the API. Generate at least 32 random bytes. Set the same value on both hosts before switching production traffic. |
 | `JWT_ACCESS_SECRET` | Server-only random secret of at least 32 bytes. Access tokens expire after 15 minutes. |
 | `REFRESH_TOKEN_DAYS` | Absolute refresh session lifetime. Default 7 days, allowed 1 to 365. Rotation keeps the original expiration. |
 | `FRONTEND_ORIGIN` | Required exact frontend HTTPS origin, such as `https://app.example.com`. No path or wildcard. |
@@ -46,6 +47,7 @@ Set production values through the hosting services' environment configuration or
 
 | Frontend build variable | Production use |
 | --- | --- |
+| `AUTH_PROXY_SECRET` | Server-only Vercel function variable shared with the Railway API. Keep it outside the browser environment. |
 | `BACKEND_ORIGIN` | Required by `frontend/vercel.mjs`. Exact public HTTPS API origin for build-time rewrites. It is a public address. |
 | `VITE_API_BASE_URL` | Leave unset or set to `/` for the Vercel proxy. For direct API access on another static host, use a same-site HTTPS API origin. All `VITE_*` settings are public. |
 
@@ -53,11 +55,30 @@ The root `.env.example` documents `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POS
 
 ## Frontend, auth, and CORS
 
-Set the Vercel project root to `frontend/`, select the Vite framework and Node.js 24, and set `BACKEND_ORIGIN` to the deployed backend origin. Use `npm ci`, `npm run build`, and the `dist/` output. The configuration proxies browser API route groups to the backend and serves `index.html` for SPA navigation, including refreshed dashboard routes. API and asset requests stay outside the SPA fallback. Webhook providers call the backend directly. [Vercel project configuration](https://vercel.com/docs/project-configuration/vercel-ts) · [Vercel external rewrites](https://vercel.com/docs/routing/rewrites)
+Set the Vercel project root to `frontend/`, select the Vite framework and Node.js 24, and set `BACKEND_ORIGIN` to the deployed backend origin. Use `npm ci`, `npm run build`, and the `dist/` output. The configuration proxies browser API route groups to the backend. Login and signup use Vercel Node functions to sign the client IP. The other browser API routes use direct rewrites. It also serves `index.html` for SPA navigation, including refreshed dashboard routes. API and asset requests stay outside the SPA fallback. Webhook providers call the backend directly. [Vercel project configuration](https://vercel.com/docs/project-configuration/vercel-ts) · [Vercel external rewrites](https://vercel.com/docs/routing/rewrites)
 
 Use the frontend origin for browser requests and set that exact value on the backend. The browser's API requests include credentials. Login and refresh use a host-only, HttpOnly, Secure, SameSite=Lax refresh cookie scoped to `/api/auth`. The browser stores short-lived access tokens in memory. Refresh atomically rotates the server-side hash, and logout revokes the refresh session and clears the cookie. Auth responses use `Cache-Control: no-store`. Keep the request's browser `Origin` and both `Set-Cookie` headers intact through the proxy. POSTs with an explicitly foreign origin are rejected. Non-browser requests may omit the Origin header.
 
 The same-origin proxy is preferred when the hosting providers use unrelated site domains. Direct calls between unrelated sites can lose the refresh cookie due to SameSite or browser third-party cookie policy. A direct layout can use same-site HTTPS hosts such as `app.example.com` and `api.example.com` with exact CORS and credential settings. Use separate staging services for previews and set their own frontend origin. Express leaves trust proxy disabled. Cookie security comes from production configuration, and webhook throttling uses the TCP peer address.
+
+## Authentication rate limits
+
+Each POST to login or signup counts before JSON parsing, account lookup, or password hashing. Each endpoint has a separate, fixed 60-second window per API process. A denied request returns HTTP 429 and Retry-After in seconds.
+
+| Request path | Login per window | Signup per window |
+| --- | ---: | ---: |
+| Vercel, per IPv4 address or IPv6 /64 | 10 | 5 |
+| Vercel, total per replica | 240 | 60 |
+| Direct Railway, shared per replica | 30 | 15 |
+
+The Vercel Node functions sign the platform-managed x-vercel-forwarded-for address with a 30-second HMAC proof bound to the method and action. Missing or invalid proof uses the direct allowance. Express trust proxy remains disabled. The API ignores unauthenticated forwarded addresses. Direct callers can exhaust the shared direct allowance without consuming the separate Vercel allowance. Counters reset on restart, and multiple replicas each have their own counters. Fixed windows permit adjacent bursts at the boundary. Distributed attempts may still reach one account from multiple addresses. The limiter stores no email addresses and imposes no account-wide hard lockout.
+
+### Rollout and controlled production checks
+
+1. Set the same new server-only AUTH_PROXY_SECRET on Railway and Vercel using at least 32 random bytes. Preserve BACKEND_ORIGIN and FRONTEND_ORIGIN. Deploy Railway first, then Vercel. No migration is required. During the transition, the old frontend uses the shared direct allowance.
+2. Start with a fresh window in staging or a quiet production test window. Send empty JSON POSTs with the real frontend Origin. Stop at the first 429. On Vercel expect request 11 for login and 6 for signup to return 429 with Retry-After. On direct Railway expect request 31 for login and 16 for signup. Test the shared bucket in staging when possible. After expiry verify recovery with one request.
+3. Confirm a second Vercel client still has its own allowance. Repeat a rejected request with forged X-Forwarded-For, X-Real-IP, x-vercel-forwarded-for, and x-nexora-auth-* headers. Confirm they do not produce a new bucket. This checks the platform IP header and the proxy proof across real hosting boundaries. Confirm rejected direct traffic does not consume Vercel capacity.
+4. Verify login and refresh cookies, logout, and protected navigation with a synthetic account. Check that the signup and login routes are Vercel functions and that other APIs retain their rewrites. Check both Railway health endpoints and webhook handling.
 
 ## PostgreSQL migration
 
@@ -90,7 +111,7 @@ Each enabled worker polls in bounded batches of 12 and runs at most three claims
 ## Health, security, and limitations
 
 - `/api/health` checks HTTP liveness. `/api/db-health` checks database connectivity and returns `503` on failure. Both are uncached and omit diagnostics and secrets. A healthy database probe does not replace the migration job.
-- Before exposing public sign-up, set ingress rate limits for `/api/auth/login` and `/api/auth/signup` and include the direct backend origin in that policy. Auth requests have a bounded JSON body and enforce the configured browser origin. CORS controls browser access. It does not rate-limit non-browser clients. Use platform monitoring for repeated authentication failures, AI and webhook rate-limit responses, and worker failures.
+- Verify authentication rate limits on both public origins before launch. Use platform monitoring for repeated authentication failures, AI and webhook rate-limit responses, and worker failures.
 - Keep HTTP Request disabled on the public MVP unless outbound restrictions are configured. The executor checks destinations, resolves and pins public addresses, and rejects redirects, with tests for SSRF defenses. Webhook graphs continue to disallow HTTP Request. Execution history keeps redacted payload summaries. The leads table intentionally stores submitted contact details, so restrict database access and define a retention policy.
 - Webhook processing is synchronous. The execution engine has a five-second deadline. Identified Tally requests have a nine-second response target, while Tally itself expects a response within ten seconds. Slow upload, database work, and proxy latency can exceed that window. A duplicate can acknowledge a durable claim while the original is pending, failed, or cancelled. Save Lead and provider calls may have completed before a later error. Check execution history before deliberately replaying a delivery.
 - Analytics is already lazy-loaded and imports individual ECharts modules. Its chart bundle is over the Vite size warning threshold. Splitting it further would still load the chart dependencies for analytics, so the configuration preserves the existing loading behavior.

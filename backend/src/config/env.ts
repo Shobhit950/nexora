@@ -11,6 +11,11 @@ if (!Number.isInteger(databasePoolMax) || databasePoolMax < 1 || databasePoolMax
   throw new Error('DATABASE_POOL_MAX must be a whole number between 1 and 100.');
 }
 
+export const authProxySecret = process.env.AUTH_PROXY_SECRET || undefined;
+if (authProxySecret && Buffer.byteLength(authProxySecret) < 32) {
+  throw new Error('AUTH_PROXY_SECRET must be at least 32 bytes.');
+}
+
 export const jwtAccessSecret = process.env.JWT_ACCESS_SECRET;
 export const isProduction = process.env.NODE_ENV === 'production';
 export const enableHttpRequest = (process.env.ENABLE_HTTP_REQUEST ?? (isProduction ? 'false' : 'true')) === 'true';
